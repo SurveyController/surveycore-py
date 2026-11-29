@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
 import surveycore.network.http as http_client
-from surveycore.app.config import _HTML_SPACE_RE, DEFAULT_HTTP_HEADERS
+from surveycore.app.config import DEFAULT_HTTP_HEADERS
 from surveycore.providers.common import SURVEY_PROVIDER_QQ
 from surveycore.providers.contracts import LOGIC_PARSE_STATUS_UNKNOWN
 from surveycore.tencent.provider.question_types import QQ_QUESTION_TYPES, qq_provider_type
@@ -103,7 +103,9 @@ def _collect_image_urls(value: Any, *, depth: int = 0) -> List[str]:
     return []
 
 
-def _build_question_media_from_payload(question: Mapping[str, Any], provider_type: str) -> List[Dict[str, Any]]:
+def _build_question_media_from_payload(
+    question: Mapping[str, Any], option_texts: list[str], row_texts: list[str]
+) -> List[Dict[str, Any]]:
     media: List[Dict[str, Any]] = []
     seen: set[tuple[str, int | None, str]] = set()
 
@@ -130,14 +132,12 @@ def _build_question_media_from_payload(question: Mapping[str, Any], provider_typ
 
     raw_options = question.get("options")
     if isinstance(raw_options, list):
-        option_texts = _build_option_texts(question, provider_type)
         for option_index, option in enumerate(raw_options):
             option_label = option_texts[option_index] if option_index < len(option_texts) else f"选项 {option_index + 1}"
             add("option", option_index, option_label or f"选项 {option_index + 1}", _collect_image_urls(option))
 
     raw_rows = question.get("sub_titles")
     if isinstance(raw_rows, list):
-        row_texts = _build_row_texts(question)
         for row_index, row in enumerate(raw_rows):
             row_label = row_texts[row_index] if row_index < len(row_texts) else f"第 {row_index + 1} 行"
             add("row", row_index, row_label or f"第 {row_index + 1} 行", _collect_image_urls(row))
@@ -148,7 +148,7 @@ def _normalize_html_text(value: Any) -> str:
     if not value:
         return ""
     cleaned = _strip_markdown_images(value)
-    return _HTML_SPACE_RE.sub(" ", cleaned).strip()
+    return " ".join(cleaned.split())
 
 
 def _is_qq_login_required_url(url: Any) -> bool:
@@ -921,7 +921,7 @@ def _standardize_qq_questions(questions: Sequence[Mapping[str, Any]]) -> List[Di
             "has_dependent_display_logic": False,
             "controls_display_targets": [],
             "logic_parse_status": LOGIC_PARSE_STATUS_UNKNOWN,
-            "question_media": _build_question_media_from_payload(question, provider_type),
+            "question_media": _build_question_media_from_payload(question, option_texts, row_texts),
             "slider_min": None,
             "slider_max": None,
             "slider_step": None,

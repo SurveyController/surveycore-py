@@ -16,6 +16,8 @@ from surveycore import (
     SurveyUnavailableError,
     UnsupportedSurveyError,
 )
+from surveycore.core.task import ExecutionState
+from surveycore.providers import http_progress
 from surveycore.providers.common import detect_survey_provider, normalize_survey_parse_url
 
 
@@ -187,6 +189,30 @@ async def test_submit_reports_unconfirmed_provider_result(monkeypatch) -> None:
     assert result.provider == "qq"
     assert result.success is False
     assert result.error == "平台未确认提交成功"
+
+
+@pytest.mark.asyncio
+async def test_submit_omits_display_delay_and_keeps_progress_updates(monkeypatch) -> None:
+    sleeps = []
+
+    async def sleep(seconds):
+        sleeps.append(seconds)
+
+    async def fill(_execution, state, *, thread_name, **_kwargs):
+        await http_progress.update_http_submit_step(state, thread_name, "提交问卷")
+        assert state.thread_progress[thread_name].step_current == 3
+        return True
+
+    monkeypatch.setattr(http_progress.asyncio, "sleep", sleep)
+    monkeypatch.setattr(client_module, "fill_survey_http", fill)
+    config = RunConfig(url="https://wj.qq.com/s/123", provider="qq")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _request: httpx.Response(200))) as http_client:
+        result = await SurveyClient(http_client).submit(config)
+
+    assert result.success
+    assert sleeps == []
+    await http_progress.update_http_submit_step(ExecutionState(), "desktop", "提交问卷")
+    assert sleeps == [http_progress.HTTP_SUBMIT_STEP_MIN_VISIBLE_SECONDS]
 
 
 @pytest.mark.asyncio

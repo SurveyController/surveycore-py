@@ -31,7 +31,7 @@ from surveycore.providers.http_logic import HttpLogicPlan, plan_submission_actio
 from surveycore.providers.http_progress import update_http_submit_step
 from surveycore.wjx.provider.answering_builders import build_answer_action
 from surveycore.wjx.provider.html_parser import _extract_empty_gapfill_question_numbers
-from surveycore.wjx.provider.parser import _parse_wjx_html, _raise_wjx_page_state_errors
+from surveycore.wjx.provider.parser import _raise_wjx_page_state_errors
 from surveycore.wjx.provider.regexes import WJX_SCENE_ID_PATTERNS
 
 WJX_SUBMISSION_VERIFICATION_MESSAGE = "问卷星触发智能验证，当前链路已停止。请启用随机 IP 后再提交。"
@@ -360,7 +360,6 @@ async def _load_wjx_page(url: str, *, headers: dict[str, str], proxies: Any) -> 
         SurveyNotOpenError,
     ) as exc:
         raise SurveyProviderUnavailableAtRuntimeError(str(exc)) from exc
-    _parse_wjx_html(response.text)
     return str(response.text or "")
 
 

@@ -57,9 +57,11 @@ def _build_unparseable_page_summary(html: str) -> str:
     return text
 
 def is_paused_survey_page(html: str) -> bool:
-    
-    text = normalize_match_text(html)
-    if not text or "已暂停" not in text:
+    return _is_paused_survey_text(normalize_match_text(html))
+
+
+def _is_paused_survey_text(text: str) -> bool:
+    if "已暂停" not in text:
         return False
     if "不能填写" in text or "问卷已暂停" in text:
         return True
@@ -72,18 +74,17 @@ def _html_has_question_content(html: str) -> bool:
         question_container = soup.css_first("div#divQuestion")
         if not question_container:
             return False
-        return bool(
-            question_container.css("fieldset")
-            or question_container.css("div[topic]")
-        )
+        return question_container.css_first("fieldset, div[topic]") is not None
     except Exception:
         return False
 
 
 def is_stopped_survey_page(html: str) -> bool:
-    
-    text = normalize_match_text(html)
-    if not text or "停止状态" not in text or "无法作答" not in text:
+    return _is_stopped_survey_text(html, normalize_match_text(html))
+
+
+def _is_stopped_survey_text(html: str, text: str) -> bool:
+    if "停止状态" not in text or "无法作答" not in text:
         return False
 
     try:
@@ -106,11 +107,10 @@ def is_stopped_survey_page(html: str) -> bool:
 
 
 def is_enterprise_unavailable_survey_page(html: str) -> bool:
-    
-    text = normalize_match_text(html)
-    if not text:
-        return False
-    normalized = "".join(text.split())
+    return _is_enterprise_unavailable_survey_text("".join(normalize_match_text(html).split()))
+
+
+def _is_enterprise_unavailable_survey_text(normalized: str) -> bool:
     if "企业标准版" not in normalized:
         return False
     if "问卷发布者" not in normalized:
@@ -121,17 +121,11 @@ def is_enterprise_unavailable_survey_page(html: str) -> bool:
 
 
 def build_not_open_survey_message(html: str) -> Optional[str]:
-    
     text = normalize_match_text(html)
-    if not text:
-        return None
+    return _build_not_open_survey_message(html, text, "".join(text.split()))
 
-    if _html_has_question_content(html):
-        return None
 
-    normalized = "".join(text.split())
-    
-    
+def _build_not_open_survey_message(html: str, text: str, normalized: str) -> Optional[str]:
     keywords = (
         "此问卷将于",
         "请到时再进入此页面进行填写",
@@ -141,7 +135,7 @@ def build_not_open_survey_message(html: str) -> Optional[str]:
         "未开放",
         "开放时间",
     )
-    if not any(keyword in normalized for keyword in keywords):
+    if not any(keyword in normalized for keyword in keywords) or _html_has_question_content(html):
         return None
 
     match = WJX_NOT_OPEN_TIME_RE.search(text)
@@ -153,13 +147,15 @@ def build_not_open_survey_message(html: str) -> Optional[str]:
 
 
 def _raise_wjx_page_state_errors(html: str) -> None:
-    if is_paused_survey_page(html):
+    text = normalize_match_text(html)
+    if _is_paused_survey_text(text):
         raise SurveyPausedError(PAUSED_SURVEY_ERROR_MESSAGE)
-    if is_stopped_survey_page(html):
+    if _is_stopped_survey_text(html, text):
         raise SurveyStoppedError(STOPPED_SURVEY_ERROR_MESSAGE)
-    if is_enterprise_unavailable_survey_page(html):
+    normalized = "".join(text.split())
+    if _is_enterprise_unavailable_survey_text(normalized):
         raise SurveyEnterpriseUnavailableError(ENTERPRISE_UNAVAILABLE_SURVEY_ERROR_MESSAGE)
-    not_open_message = build_not_open_survey_message(html)
+    not_open_message = _build_not_open_survey_message(html, text, normalized)
     if not_open_message:
         raise SurveyNotOpenError(not_open_message)
 

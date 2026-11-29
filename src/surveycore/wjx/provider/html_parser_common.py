@@ -15,7 +15,6 @@ _TEXT_INPUT_ALLOWED_TYPES = {"text", "tel", "email", "number", "search", "url", 
 _KNOWN_NON_TEXT_QUESTION_TYPES = {"3", "4", "5", "6", "7", "8", "11", "12", "13", "15", "16", "17"}
 _SELECT_PLACEHOLDER_PREFIXES = ("请选择", "请先选择")
 _LOCATION_VERIFY_MARKERS = ("地图", "省市", "省份", "城市", "地区", "map", "city", "province", "area")
-_DISPLAY_SPACE_RE = re.compile(r"\s+")
 
 
 def _normalize_html_text(value: Optional[str]) -> str:
@@ -28,8 +27,7 @@ def _normalize_html_text(value: Optional[str]) -> str:
     if not text:
         return ""
     text = html_lib.unescape(text)
-    text = _DISPLAY_SPACE_RE.sub(" ", text)
-    return text.strip()
+    return " ".join(text.split())
 
 
 def _extract_prefixed_question_number(raw_title: Any) -> Optional[int]:
@@ -90,7 +88,7 @@ def _input_looks_like_location(input_element) -> bool:
     return "opencitybox" in onclick_value
 
 
-def _question_is_required(question_div) -> bool:
+def _question_is_required(question_div, heading_text: str | None = None) -> bool:
     if question_div is None:
         return False
     try:
@@ -107,23 +105,14 @@ def _question_is_required(question_div) -> bool:
     except Exception:
         pass
 
-    marker_selectors = (
-        ".req",
-        ".required",
-        ".must",
-        ".star",
-        ".red",
-        ".wjxreq",
-        "[aria-required='true']",
-    )
-    for selector in marker_selectors:
-        try:
-            if question_div.css_first(selector):
-                return True
-        except Exception:
-            continue
+    try:
+        if question_div.css_first(".req, .required, .must, .star, .red, .wjxreq, [aria-required='true']"):
+            return True
+    except Exception:
+        pass
 
-    heading_text = _extract_display_heading_text(question_div)
+    if heading_text is None:
+        heading_text = _extract_display_heading_text(question_div)
     normalized_heading = _normalize_html_text(heading_text)
     if normalized_heading.startswith("*"):
         return True
@@ -271,9 +260,12 @@ def _extract_display_heading_text(question_div) -> str:
 
 def _count_text_inputs(question_div) -> int:
     try:
+        nodes = question_div.css(
+            "input, textarea, span[class], div[class], span[contenteditable], div[contenteditable]"
+        )
         candidates = [
             node
-            for node in question_div.css("input, textarea, span, div")
+            for node in nodes
             if node.mem_id != question_div.mem_id
         ]
     except Exception as exc:
@@ -287,16 +279,19 @@ def _count_text_inputs(question_div) -> int:
             tag_name = ""
         input_type = ""
         try:
-            input_type = (cand.attributes.get("type") or "").lower()
+            attributes = cand.attributes
+            input_type = (attributes.get("type") or "").lower()
         except Exception:
-            input_type = ""
+            continue
+        if tag_name == "input" and input_type not in _TEXT_INPUT_ALLOWED_TYPES:
+            continue
         style_text = ""
         try:
-            style_text = (cand.attributes.get("style") or "").lower()
+            style_text = (attributes.get("style") or "").lower()
         except Exception:
             style_text = ""
         try:
-            class_text = str(cand.attributes.get("class") or "").lower()
+            class_text = str(attributes.get("class") or "").lower()
         except Exception:
             class_text = ""
         is_textcont = "textcont" in class_text or "textedit" in class_text
@@ -320,7 +315,7 @@ def _count_text_inputs(question_div) -> int:
             count += 1
             continue
         try:
-            contenteditable = (cand.attributes.get("contenteditable") or "").lower() == "true"
+            contenteditable = (attributes.get("contenteditable") or "").lower() == "true"
         except Exception:
             contenteditable = False
         if (contenteditable or is_textcont) and tag_name in {"span", "div"}:

@@ -1,3 +1,4 @@
+import asyncio
 from html import escape
 from urllib.parse import parse_qs, quote
 
@@ -194,6 +195,52 @@ async def test_multilevel_http_failure_does_not_become_empty_options() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         with pytest.raises(SurveyParseError, match="503"):
             await SurveyClient(http_client).parse("https://v.wjx.cn/vm/sample.aspx")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_status", [200, 503])
+async def test_multilevel_options_keep_question_order_when_requests_overlap(first_status: int) -> None:
+    html = (
+        '<div id="divQuestion">'
+        '<div topic="1" type="1"><input verify="多级下拉" cid="first"></div>'
+        '<div topic="2" type="1"><input verify="多级下拉" cid="second"></div>'
+        '</div><script>var activityId = 12;</script>'
+    )
+    second_request = asyncio.Event()
+    second_cancelled = asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/joinnew/setmenuselnew.aspx":
+            return httpx.Response(200, text=html)
+        assert request.url.params["activityid"] == "12"
+        if request.url.params["pos"] == "1":
+            assert request.url.params["cid"] == "first"
+            await second_request.wait()
+            return httpx.Response(first_status, text='<input id="hfLevelData" value="甲">')
+        assert request.url.params["pos"] == "2"
+        assert request.url.params["cid"] == "second"
+        second_request.set()
+        if first_status != 200:
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                second_cancelled.set()
+                raise
+        return httpx.Response(200, text='<input id="hfLevelData" value="乙">')
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        async with asyncio.timeout(2):
+            client = SurveyClient(http_client)
+            url = "https://v.wjx.cn/vm/sample.aspx"
+            if first_status != 200:
+                with pytest.raises(SurveyParseError, match="503"):
+                    await client.parse(url)
+                assert second_cancelled.is_set()
+                return
+            survey = await client.parse(url)
+
+    assert [(q.num, q.option_texts) for q in survey.questions] == [(1, ("甲",)), (2, ("乙",))]
+    assert [q.provider_page_raw["submit_values"] for q in survey.questions] == [["甲"], ["乙"]]
 
 
 @pytest.mark.asyncio

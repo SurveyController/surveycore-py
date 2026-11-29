@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import replace
 from typing import Any
@@ -13,6 +14,7 @@ from surveycore.providers.answering import AnswerAction
 from surveycore.providers.contracts import SurveyQuestionMeta
 
 MULTILEVEL_DROPDOWN = "multilevel_dropdown"
+_MAX_CONCURRENT_OPTION_REQUESTS = 16
 _SPLIT_CHAR = "‐"
 _DISPLAY_SUFFIXES = "┌┍┎┏┐┑┒┓└┕┖┗┘┙┚┛├┝┞┟┠┡┢┣┤┥┦┧┨┩┪┫┬┭┮┯┰┱┲┳┴┵┶┷┸┹┺┻┼┽┾┿╀╁╂╃╄╅╆╇"
 
@@ -103,7 +105,7 @@ async def load_multilevel_options(
         activity_id = int(activity[1]) ^ int(decoder[1])
     else:
         activity_id = int(activity[2])
-    for question in multilevel_questions:
+    async def fetch_options(question: dict[str, Any]) -> dict[str, Any]:
         metadata = question["provider_page_raw"]
         params = {"activityid": str(activity_id), "ct": "5", "pos": str(question["num"])}
         if metadata["cid"]:
@@ -116,10 +118,22 @@ async def load_multilevel_options(
             proxies={},
         )
         response.raise_for_status()
-        options = parse_multilevel_options(response.text, encoded=bool(metadata["cid"]))
-        question["option_texts"] = options.pop("option_texts")
-        question["options"] = len(question["option_texts"])
-        metadata.update(options)
+        return parse_multilevel_options(response.text, encoded=bool(metadata["cid"]))
+
+    for start in range(0, len(multilevel_questions), _MAX_CONCURRENT_OPTION_REQUESTS):
+        batch = multilevel_questions[start : start + _MAX_CONCURRENT_OPTION_REQUESTS]
+        tasks = [asyncio.create_task(fetch_options(question)) for question in batch]
+        try:
+            for question, task in zip(batch, tasks, strict=True):
+                options = await task
+                question["option_texts"] = options.pop("option_texts")
+                question["options"] = len(question["option_texts"])
+                question["provider_page_raw"].update(options)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
 
 
 def multilevel_answer_action(action: AnswerAction, question: SurveyQuestionMeta) -> AnswerAction:

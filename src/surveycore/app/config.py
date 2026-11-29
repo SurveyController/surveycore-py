@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import re
-
 USER_AGENT_PRESETS = {
     "pc_web": {
         "label": "电脑网页端",
@@ -24,4 +22,3 @@ DEFAULT_HTTP_HEADERS = {
 }
 DEFAULT_FILL_TEXT = "无"
 DIMENSION_UNGROUPED = "未分组"
-_HTML_SPACE_RE = re.compile(r"\s+")

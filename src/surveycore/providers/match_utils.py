@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 import html
-import re
 import unicodedata
 from typing import Any
-
-_MATCH_SPACE_RE = re.compile(r"\s+")
 
 
 def normalize_match_text(value: Any) -> str:
@@ -19,8 +16,7 @@ def normalize_match_text(value: Any) -> str:
         return ""
     text = html.unescape(text)
     text = unicodedata.normalize("NFKC", text)
-    text = _MATCH_SPACE_RE.sub(" ", text)
-    return text.strip()
+    return " ".join(text.split())
 
 
 def get_element_attribute(element: Any, *names: str) -> Any:

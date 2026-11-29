@@ -306,6 +306,8 @@ def _extract_display_conditions_from_html(question_div, question_number: int) ->
 def _attach_display_condition_metadata(questions_info: List[Dict[str, Any]]) -> None:
     
     by_num: Dict[int, Dict[str, Any]] = {}
+    added_targets: dict[int, set[tuple[int, tuple[int, ...]]]] = {}
+    existing_targets: dict[int, list[dict[str, Any]]] = {}
     for info in questions_info:
         try:
             question_num = int(info.get("num") or 0)
@@ -352,8 +354,15 @@ def _attach_display_condition_metadata(questions_info: List[Dict[str, Any]]) -> 
                 normalized_indices.append(index)
             if not normalized_indices:
                 continue
+            key = (target_question_num, tuple(normalized_indices))
+            if source_question_num not in added_targets:
+                added_targets[source_question_num] = set()
+                existing_targets[source_question_num] = targets.copy()
+            seen_targets = added_targets[source_question_num]
+            if key in seen_targets:
+                continue
             duplicate = False
-            for existing in targets:
+            for existing in existing_targets[source_question_num]:
                 if not isinstance(existing, dict):
                     continue
                 try:
@@ -373,6 +382,7 @@ def _attach_display_condition_metadata(questions_info: List[Dict[str, Any]]) -> 
                 ):
                     duplicate = True
                     break
+            seen_targets.add(key)
             if duplicate:
                 continue
             targets.append({

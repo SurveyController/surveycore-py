@@ -382,6 +382,8 @@ def _extract_custom_select_option_texts(element) -> List[str]:
 def _extract_choice_attached_selects(question_div) -> List[Dict[str, Any]]:
     if question_div is None:
         return []
+    if question_div.css_first("select, input[cusom], input[custom], input[data-custom], input[data-cusom]") is None:
+        return []
     option_elements: List[Any] = []
     for selector in ('.ui-controlgroup > div', 'ul > li'):
         try:

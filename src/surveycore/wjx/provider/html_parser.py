@@ -75,7 +75,7 @@ def _append_media_item(
 
 
 def _collect_question_media(question_div, row_texts: List[str], option_texts: List[str]) -> List[Dict[str, Any]]:
-    if question_div is None:
+    if question_div is None or question_div.css_first("img") is None:
         return []
     media: List[Dict[str, Any]] = []
 
@@ -248,7 +248,7 @@ def parse_survey_questions_from_html(html: str) -> List[Dict[str, Any]]:
             is_multilevel = type_code == "1" and multilevel_input is not None
             if is_multilevel:
                 type_code = "7"
-            is_required = _question_is_required(question_div)
+            is_required = _question_is_required(question_div, raw_heading_text)
             is_rating = False
             rating_max = 0
             if type_code == "5":

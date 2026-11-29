@@ -66,7 +66,7 @@ def _normalize_text(value: Any) -> str:
     except Exception:
         return ""
     text = re.sub(r"<[^>]+>", " ", text)
-    return re.sub(r"\s+", " ", text).strip()
+    return " ".join(text.split())
 
 
 def _normalize_force_select_text(value: Any) -> str:
@@ -327,10 +327,6 @@ def _infer_type_code(question: Dict[str, Any]) -> str:
     return "1"
 
 
-def _is_generic_matrix_option_text(text: Any) -> bool:
-    return bool(re.fullmatch(r"选项\s*\d+", _normalize_text(text), re.IGNORECASE))
-
-
 def _resolve_matrix_option_texts(raw: Dict[str, Any], option_texts: List[str]) -> List[str]:
     question_kind = str(raw.get("question_kind") or "").strip().lower()
     provider_type = str(raw.get("provider_type") or "").strip().lower()
@@ -340,8 +336,6 @@ def _resolve_matrix_option_texts(raw: Dict[str, Any], option_texts: List[str]) -
     matrix_column_texts = [text for text in matrix_column_texts if text]
     if matrix_column_texts:
         return matrix_column_texts
-    if option_texts and not all(_is_generic_matrix_option_text(text) for text in option_texts):
-        return option_texts
     return option_texts
 
 

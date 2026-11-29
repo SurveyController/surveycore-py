@@ -363,8 +363,9 @@ class TestTencentParser:
     def test_build_question_media_from_payload_normalizes_protocol_relative_urls_and_deduplicates(
         self,
     ) -> None:
-        media = qq_parser._build_question_media_from_payload(
+        items = qq_parser._standardize_qq_questions([
             {
+                "type": "radio",
                 "title": {
                     "image_url": "//cdn.example.com/title.png",
                     "nested": {"src": "//cdn.example.com/title.png"},
@@ -386,10 +387,9 @@ class TestTencentParser:
                     }
                 ],
             },
-            "radio",
-        )
+        ])
 
-        assert media == [
+        assert items[0]["question_media"] == [
             {
                 "kind": "image",
                 "scope": "title",

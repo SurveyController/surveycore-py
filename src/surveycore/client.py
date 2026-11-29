@@ -159,7 +159,7 @@ class SurveyClient:
         started = time.perf_counter()
         provider = self._resolve_provider(config)
         execution = self._execution_config(config, survey)
-        state = ExecutionState(config=execution)
+        state = ExecutionState(config=execution, http_submit_step_min_visible_seconds=0.0)
         try:
             async with bind(self.http_client):
                 success = await fill_survey_http(

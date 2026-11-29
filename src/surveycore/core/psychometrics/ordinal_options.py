@@ -81,8 +81,7 @@ _ATTITUDE_POSITIVE_CORES = (
 
 
 def _normalize_option_text(value: object) -> str:
-    text = str(value or "").strip()
-    return re.sub(r"\s+", "", text)
+    return "".join(str(value or "").split())
 
 
 def _parse_numeric_options(texts: List[str]) -> Optional[List[int]]:
@@ -123,12 +122,9 @@ def _match_text_group(texts: List[str]) -> Optional[List[int]]:
     if len(texts) < 2:
         return None
     for group in _ORDINAL_GROUPS:
-        normalized_group = [_normalize_option_text(item) for item in group]
-        if texts == normalized_group[: len(texts)]:
+        if texts == group[: len(texts)]:
             return list(range(len(texts)))
-        if texts == list(reversed(normalized_group[-len(texts) :])):
-            return list(reversed(range(len(texts))))
-        if len(texts) == len(normalized_group) and texts == list(reversed(normalized_group)):
+        if texts == group[::-1][: len(texts)]:
             return list(reversed(range(len(texts))))
     return None
 

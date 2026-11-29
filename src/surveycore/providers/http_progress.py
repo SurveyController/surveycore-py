@@ -19,7 +19,7 @@ async def update_http_submit_step(
     thread_name: str,
     step_label: str,
     *,
-    min_visible_seconds: float = HTTP_SUBMIT_STEP_MIN_VISIBLE_SECONDS,
+    min_visible_seconds: float | None = None,
 ) -> None:
     
 
@@ -38,7 +38,11 @@ async def update_http_submit_step(
         )
     except Exception:
         logging.info("更新 HTTP 提交步骤失败：%s", label, exc_info=True)
-    delay = max(0.0, float(min_visible_seconds or 0.0))
+    if min_visible_seconds is None:
+        min_visible_seconds = getattr(state, "http_submit_step_min_visible_seconds", None)
+    if min_visible_seconds is None:
+        min_visible_seconds = HTTP_SUBMIT_STEP_MIN_VISIBLE_SECONDS
+    delay = max(0.0, float(min_visible_seconds))
     if delay > 0:
         await asyncio.sleep(delay)
 

@@ -83,6 +83,7 @@ class ExecutionState(
     
 
     config: ExecutionConfig = field(default_factory=ExecutionConfig)
+    http_submit_step_min_visible_seconds: float | None = field(default=None, kw_only=True)
 
     cur_num: int = 0
     cur_fail: int = 0

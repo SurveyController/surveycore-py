@@ -87,6 +87,8 @@ def sanitize_answer_rules(
     
     stats = {"invalid": 0, "unsupported": 0}
     sanitized: List[Dict[str, Any]] = []
+    if not answer_rules:
+        return sanitized, stats
     question_map = _build_question_info_map(questions_info)
     has_question_info = bool(question_map)
 
