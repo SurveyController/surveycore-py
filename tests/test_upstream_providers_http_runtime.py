@@ -11,6 +11,7 @@ from surveycore.core.user_agent import UserAgentProfile
 from surveycore.credamo.provider import answering_builders as credamo_builders
 from surveycore.credamo.provider import http_runtime as credamo_http
 from surveycore.providers.answering import AnswerAction
+from surveycore.providers.answering import builders as shared_builders
 from surveycore.providers.contracts import SurveyQuestionMeta
 from surveycore.providers.errors import (
     SubmissionVerificationRequiredError,
@@ -1756,8 +1757,8 @@ async def test_wjx_builder_allows_logic_question_for_http(monkeypatch) -> None:
         options=2,
     )
 
-    monkeypatch.setattr(wjx_builders, "weighted_index", lambda _probs: 1)
-    monkeypatch.setattr(wjx_builders, "resolve_option_fill_text_from_config", _async_result(None))
+    monkeypatch.setattr(shared_builders, "weighted_index", lambda _probs: 1)
+    monkeypatch.setattr(shared_builders, "resolve_option_fill_text_from_config", _async_result(None))
 
     action = await wjx_builders.build_answer_action(None, question, state, psycho_plan=None)
 
@@ -1806,7 +1807,7 @@ async def test_wjx_builder_uses_prefilled_free_ai_text_answer(monkeypatch) -> No
     async def fail_generate(*_args, **_kwargs):
         raise AssertionError("命中预取答案后不该再调用单题 AI")
 
-    monkeypatch.setattr(wjx_builders, "agenerate_ai_answer", fail_generate)
+    monkeypatch.setattr(shared_builders, "agenerate_ai_answer", fail_generate)
 
     action = await wjx_builders.build_answer_action(
         None,
@@ -1843,8 +1844,8 @@ async def test_wjx_builder_uses_prefilled_free_ai_option_fill_answer(
     async def fail_option_fill(*_args, **_kwargs):
         raise AssertionError("命中附加填空预取后不该再调用单题 AI")
 
-    monkeypatch.setattr(wjx_builders, "weighted_index", lambda _probs: 0)
-    monkeypatch.setattr(wjx_builders, "agenerate_ai_answer", fail_option_fill)
+    monkeypatch.setattr(shared_builders, "weighted_index", lambda _probs: 0)
+    monkeypatch.setattr(shared_builders, "agenerate_ai_answer", fail_option_fill)
 
     action = await wjx_builders.build_answer_action(
         None,
@@ -1894,9 +1895,9 @@ async def test_qq_builder_supports_dropdown_and_matrix_star_for_http(monkeypatch
         options=3,
     )
 
-    monkeypatch.setattr(qq_builders, "weighted_index", lambda _probs: 1)
-    monkeypatch.setattr(qq_builders, "get_tendency_index", lambda *_args, **_kwargs: 2)
-    monkeypatch.setattr(qq_builders, "resolve_option_fill_text_from_config", _async_result(None))
+    monkeypatch.setattr(shared_builders, "weighted_index", lambda _probs: 1)
+    monkeypatch.setattr(shared_builders, "get_tendency_index", lambda *_args, **_kwargs: 2)
+    monkeypatch.setattr(shared_builders, "resolve_option_fill_text_from_config", _async_result(None))
 
     dropdown_action = await qq_builders.build_answer_action(
         None, dropdown_question, state, psycho_plan=None
@@ -1932,7 +1933,7 @@ async def test_qq_builder_uses_prefilled_free_ai_text_answer(monkeypatch) -> Non
     async def fail_generate(*_args, **_kwargs):
         raise AssertionError("命中预取答案后不该再调用单题 AI")
 
-    monkeypatch.setattr(qq_builders, "agenerate_ai_answer", fail_generate)
+    monkeypatch.setattr(shared_builders, "agenerate_ai_answer", fail_generate)
 
     action = await qq_builders.build_answer_action(
         None,
@@ -1968,8 +1969,8 @@ async def test_qq_builder_uses_prefilled_free_ai_option_fill_answer(monkeypatch)
     async def fail_option_fill(*_args, **_kwargs):
         raise AssertionError("命中附加填空预取后不该再调用单题 AI")
 
-    monkeypatch.setattr(qq_builders, "weighted_index", lambda _probs: 0)
-    monkeypatch.setattr(qq_builders, "agenerate_ai_answer", fail_option_fill)
+    monkeypatch.setattr(shared_builders, "weighted_index", lambda _probs: 0)
+    monkeypatch.setattr(shared_builders, "agenerate_ai_answer", fail_option_fill)
 
     action = await qq_builders.build_answer_action(
         None,

@@ -12,6 +12,7 @@ from surveycore.core.psychometrics.orientation import (
 )
 from surveycore.core.psychometrics.psychometric import (
     PsychometricItem,
+    _choice_index_for_score,
     compute_sigma_e_from_alpha,
     normalize_target_alpha,
 )
@@ -103,34 +104,14 @@ class PsychometricBlueprintItem:
         return build_psychometric_choice_key(self.question_index, self.row_index)
 
     def choice_index_for_score(self, score_index: int) -> int:
-        if not isinstance(self.score_by_choice_index, list) or not self.score_by_choice_index:
-            return max(0, min(self.option_count - 1, int(score_index or 0)))
-        try:
-            target_score = int(score_index or 0)
-        except Exception:
-            target_score = 0
-        for choice_index, mapped_score in enumerate(self.score_by_choice_index):
-            try:
-                if int(mapped_score) == target_score:
-                    return max(0, min(self.option_count - 1, choice_index))
-            except Exception:
-                continue
-        return max(0, min(self.option_count - 1, target_score))
+        return _choice_index_for_score(score_index, self.option_count, self.score_by_choice_index)
 
     def to_runtime_item(self) -> PsychometricItem:
-        if self.question_type == "matrix" and self.row_index is not None:
-            return PsychometricItem(
-                kind="matrix_row",
-                question_index=self.question_index,
-                row_index=self.row_index,
-                option_count=self.option_count,
-                bias=self.bias,
-                target_probabilities=list(self.target_probabilities),
-                score_by_choice_index=list(self.score_by_choice_index or []) or None,
-            )
+        matrix_row = self.question_type == "matrix" and self.row_index is not None
         return PsychometricItem(
-            kind=self.question_type,
+            kind="matrix_row" if matrix_row else self.question_type,
             question_index=self.question_index,
+            row_index=self.row_index if matrix_row else None,
             option_count=self.option_count,
             bias=self.bias,
             target_probabilities=list(self.target_probabilities),
@@ -254,24 +235,35 @@ def build_psychometric_blueprint(config: "ExecutionConfig") -> Dict[str, List[Ps
         meta_option_count = int(question_meta.options or 0)
         saved_bias = config.question_psycho_bias_map.get(question_num, "custom")
 
-        if question_type in {"single", "scale", "score"}:
-            if question_type == "single":
-                score_map = list((getattr(config, "question_ordinal_score_map", {}) or {}).get(question_num) or [])
-                if not score_map:
-                    continue
-                probability_config = config.single_prob[start_index] if start_index < len(config.single_prob) else -1
-                option_count = _resolve_option_count(
-                    probability_config,
-                    meta_option_count,
-                    default_value=len(score_map),
-                )
-                if len(score_map) != option_count:
-                    continue
-            else:
-                score_map = []
-                probability_config = config.scale_prob[start_index] if start_index < len(config.scale_prob) else -1
-                option_count = _resolve_option_count(probability_config, meta_option_count, default_value=5)
-            bias = _resolve_bias(saved_bias, probability_config, option_count)
+        score_map = []
+        rows: range | tuple[None] = (None,)
+        default_count = 5
+        if question_type == "single":
+            score_map = list((getattr(config, "question_ordinal_score_map", {}) or {}).get(question_num) or [])
+            if not score_map:
+                continue
+            weights = config.single_prob
+            default_count = len(score_map)
+        elif question_type == "dropdown":
+            weights = config.droplist_prob
+            default_count = max(meta_option_count, 2)
+        elif question_type == "matrix":
+            weights = config.matrix_prob
+            default_count = max(meta_option_count, 5)
+            rows = range(max(1, int(question_meta.rows or 0)))
+        else:
+            weights = config.scale_prob
+
+        for row in rows:
+            index = start_index + (row or 0)
+            probability_config = weights[index] if index < len(weights) else -1
+            option_count = _resolve_option_count(probability_config, meta_option_count, default_count)
+            if score_map and len(score_map) != option_count:
+                continue
+            row_bias = saved_bias
+            if row is not None and isinstance(saved_bias, list) and row < len(saved_bias):
+                row_bias = saved_bias[row]
+            bias = _resolve_bias(row_bias, probability_config, option_count)
             grouped_items.setdefault(dimension, []).append(
                 PsychometricBlueprintItem(
                     question_index=question_num,
@@ -279,55 +271,10 @@ def build_psychometric_blueprint(config: "ExecutionConfig") -> Dict[str, List[Ps
                     option_count=option_count,
                     bias=bias,
                     target_probabilities=_resolve_target_probabilities(probability_config, option_count, bias),
+                    row_index=row,
                     score_by_choice_index=score_map or None,
                 )
             )
-            continue
-
-        if question_type == "dropdown":
-            probability_config = config.droplist_prob[start_index] if start_index < len(config.droplist_prob) else -1
-            option_count = _resolve_option_count(
-                probability_config,
-                meta_option_count,
-                default_value=max(meta_option_count, 2),
-            )
-            bias = _resolve_bias(saved_bias, probability_config, option_count)
-            grouped_items.setdefault(dimension, []).append(
-                PsychometricBlueprintItem(
-                    question_index=question_num,
-                    question_type=question_type,
-                    option_count=option_count,
-                    bias=bias,
-                    target_probabilities=_resolve_target_probabilities(probability_config, option_count, bias),
-                )
-            )
-            continue
-
-        if question_type == "matrix":
-            row_count = int(question_meta.rows or 0)
-            if row_count <= 0:
-                row_count = 1
-
-            for row_index in range(row_count):
-                matrix_prob_index = start_index + row_index
-                probability_config = config.matrix_prob[matrix_prob_index] if matrix_prob_index < len(config.matrix_prob) else -1
-                option_count = _resolve_option_count(
-                    probability_config,
-                    meta_option_count,
-                    default_value=max(meta_option_count, 5),
-                )
-                row_bias = saved_bias[row_index] if isinstance(saved_bias, list) and row_index < len(saved_bias) else saved_bias
-                bias = _resolve_bias(row_bias, probability_config, option_count)
-                grouped_items.setdefault(dimension, []).append(
-                    PsychometricBlueprintItem(
-                        question_index=question_num,
-                        question_type="matrix",
-                        option_count=option_count,
-                        bias=bias,
-                        target_probabilities=_resolve_target_probabilities(probability_config, option_count, bias),
-                        row_index=row_index,
-                    )
-                )
 
     return grouped_items
 
@@ -518,32 +465,17 @@ def build_joint_psychometric_answer_plan(config: "ExecutionConfig") -> Optional[
         dimension_orientation = infer_dimension_orientation(items)
         reversed_keys = set(dimension_orientation.reversed_keys)
         evaluated_candidates: List[tuple[float, float, Dict[str, List[int]]]] = []
-        for sigma_e in _build_sigma_candidates(target_alpha, item_count):
-            current_alpha, current_choices = _evaluate_dimension_plan(
-                items,
-                sample_count,
-                sigma_e,
-                theta,
-                reversed_keys,
-                standard_noise,
-                micro_jitter_noise,
-            )
-            evaluated_candidates.append((sigma_e, current_alpha, current_choices))
-
-        for sigma_e in _build_refined_sigma_candidates(
-            [(sigma_value, alpha_value) for sigma_value, alpha_value, _ in evaluated_candidates],
-            target_alpha,
-        ):
-            current_alpha, current_choices = _evaluate_dimension_plan(
-                items,
-                sample_count,
-                sigma_e,
-                theta,
-                reversed_keys,
-                standard_noise,
-                micro_jitter_noise,
-            )
-            evaluated_candidates.append((sigma_e, current_alpha, current_choices))
+        sigma_candidates = _build_sigma_candidates(target_alpha, item_count)
+        for refinement in (False, True):
+            if refinement:
+                sigma_candidates = _build_refined_sigma_candidates(
+                    [(sigma, alpha) for sigma, alpha, _ in evaluated_candidates], target_alpha
+                )
+            for sigma in sigma_candidates:
+                alpha, choices = _evaluate_dimension_plan(
+                    items, sample_count, sigma, theta, reversed_keys, standard_noise, micro_jitter_noise
+                )
+                evaluated_candidates.append((sigma, alpha, choices))
 
         _best_sigma, best_alpha, best_choices_by_item = min(
             evaluated_candidates,

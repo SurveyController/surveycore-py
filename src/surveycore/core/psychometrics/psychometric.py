@@ -74,6 +74,22 @@ def generate_psycho_answer(
     return z_to_category(z, option_count)
 
 
+def _choice_index_for_score(score_index: int, option_count: int, score_map: Optional[List[int]]) -> int:
+    if not isinstance(score_map, list) or not score_map:
+        return max(0, min(option_count - 1, int(score_index or 0)))
+    try:
+        target_score = int(score_index or 0)
+    except Exception:
+        target_score = 0
+    for choice_index, mapped_score in enumerate(score_map):
+        try:
+            if int(mapped_score) == target_score:
+                return max(0, min(option_count - 1, choice_index))
+        except Exception:
+            continue
+    return max(0, min(option_count - 1, target_score))
+
+
 @dataclass
 class PsychometricItem:
     
@@ -90,19 +106,7 @@ class PsychometricItem:
         return _build_choice_key(self.question_index, self.row_index)
 
     def choice_index_for_score(self, score_index: int) -> int:
-        if not isinstance(self.score_by_choice_index, list) or not self.score_by_choice_index:
-            return max(0, min(self.option_count - 1, int(score_index or 0)))
-        try:
-            target_score = int(score_index or 0)
-        except Exception:
-            target_score = 0
-        for choice_index, mapped_score in enumerate(self.score_by_choice_index):
-            try:
-                if int(mapped_score) == target_score:
-                    return max(0, min(self.option_count - 1, choice_index))
-            except Exception:
-                continue
-        return max(0, min(self.option_count - 1, target_score))
+        return _choice_index_for_score(score_index, self.option_count, self.score_by_choice_index)
 
     def score_for_choice_index(self, choice_index: int) -> int:
         if not isinstance(self.score_by_choice_index, list) or not self.score_by_choice_index:

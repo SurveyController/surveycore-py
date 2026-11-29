@@ -3,7 +3,24 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from surveycore.core.persona.context import record_answer
+from surveycore.core.questions.distribution import record_pending_distribution_choice
+from surveycore.core.task import ExecutionState
+
 from .actions import AnswerAction
+
+
+def record_submission_action(
+    ctx: ExecutionState, action: AnswerAction, thread_name: str | None = None
+) -> None:
+    record_answer_action(
+        ctx,
+        action,
+        record_answer_fn=record_answer,
+        record_pending_distribution_choice_fn=record_pending_distribution_choice,
+        default_fill_text="",
+        thread_name=thread_name,
+    )
 
 
 def record_answer_action(

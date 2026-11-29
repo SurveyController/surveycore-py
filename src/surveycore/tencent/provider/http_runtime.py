@@ -12,17 +12,14 @@ import surveycore.network.http as http_client
 from surveycore.app.config import DEFAULT_HTTP_HEADERS, DEFAULT_USER_AGENT
 from surveycore.core.ai.batch_runtime import assert_no_free_ai_placeholders_in_actions
 from surveycore.core.modes.duration_control import sample_answer_duration_seconds
-from surveycore.core.persona.context import record_answer
-from surveycore.core.questions.distribution import record_pending_distribution_choice
 from surveycore.core.task import ExecutionConfig, ExecutionState
 from surveycore.core.user_agent import UserAgentProfile
 from surveycore.providers.answering import AnswerAction
 from surveycore.providers.answering.option_fill import option_fill_text_map
-from surveycore.providers.answering.recording import record_answer_action
 from surveycore.providers.common import SURVEY_PROVIDER_QQ
 from surveycore.providers.contracts import SurveyQuestionMeta, ensure_survey_question_metas
 from surveycore.providers.errors import SubmitProxyUnavailableError
-from surveycore.providers.http_logic import build_http_logic_plan
+from surveycore.providers.http_logic import plan_submission_actions
 from surveycore.providers.http_progress import update_http_submit_step
 from surveycore.tencent.provider.answering_builders import build_answer_action
 from surveycore.tencent.provider.parser import (
@@ -337,17 +334,6 @@ def _question_answer(raw_question: Mapping[str, Any], action: AnswerAction) -> d
     return _ANSWER_ENCODERS[definition.answer_encoding](raw_question, action)
 
 
-def _record_action(ctx: ExecutionState, action: AnswerAction, thread_name: str = "") -> None:
-    record_answer_action(
-        ctx,
-        action,
-        record_answer_fn=record_answer,
-        record_pending_distribution_choice_fn=record_pending_distribution_choice,
-        default_fill_text="",
-        thread_name=thread_name,
-    )
-
-
 async def _fetch_submit_source(
     survey_id: str,
     hash_value: str,
@@ -472,31 +458,12 @@ async def brush_qq_http(
         questions = _normalize_submit_questions(config, raw_questions)
 
         await update_http_submit_step(ctx, thread_name, "生成答案")
-        for question in questions:
-            if stop_signal is not None and stop_signal.is_set():
-                return False
-            if bool(getattr(question, "unsupported", False)):
-                raise RuntimeError(f"腾讯问卷第{question.num}题暂不支持：{question.unsupported_reason or question.type_code}")
-
-        async def _build_action(question: SurveyQuestionMeta) -> AnswerAction | None:
-            if stop_signal is not None and stop_signal.is_set():
-                return None
-            action = await build_answer_action(
-                None,
-                question,
-                ctx,
-                psycho_plan=psycho_plan,
-                thread_name=thread_name,
-                allow_ai_placeholder=False,
-            )
-            if action is not None:
-                _record_action(ctx, action, thread_name)
-            return action
-
-        plan = await build_http_logic_plan(
-            questions,
-            build_action=_build_action,
+        plan = await plan_submission_actions(
+            questions, ctx, build_answer=build_answer_action, provider_label="腾讯问卷",
+            psycho_plan=psycho_plan, stop_signal=stop_signal, thread_name=thread_name,
         )
+        if plan is None:
+            return False
         actions = list(plan.actions)
         assert_no_free_ai_placeholders_in_actions(actions, provider_label="腾讯问卷")
         action_by_question_id = {
@@ -588,18 +555,15 @@ async def brush_qq_http(
         if bool(getattr(config, "random_proxy_ip_enabled", False)) and not submit_proxy_address:
             raise SubmitProxyUnavailableError("提交前未获取到随机 IP")
         submit_proxies = _proxy_arg(submit_proxy_address)
-        try:
-            response = await http_client.apost(
-                f"https://wj.qq.com/api/v2/respondent/surveys/{survey_id}/answers",
-                params={"pv_uid": str(uuid.uuid4()), "hash": hash_value, "_": str(int(time.time() * 1000))},
-                json=submit_body,
-                headers=submit_headers,
-                timeout=_QQ_SUBMIT_TIMEOUT_SECONDS,
-                proxies=submit_proxies,
-            )
-            response.raise_for_status()
-        except Exception:
-            raise
+        response = await http_client.apost(
+            f"https://wj.qq.com/api/v2/respondent/surveys/{survey_id}/answers",
+            params={"pv_uid": str(uuid.uuid4()), "hash": hash_value, "_": str(int(time.time() * 1000))},
+            json=submit_body,
+            headers=submit_headers,
+            timeout=_QQ_SUBMIT_TIMEOUT_SECONDS,
+            proxies=submit_proxies,
+        )
+        response.raise_for_status()
         await update_http_submit_step(ctx, thread_name, "校验结果")
         payload = response.json()
         if not isinstance(payload, dict):

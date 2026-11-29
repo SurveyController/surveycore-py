@@ -15,10 +15,9 @@ from surveycore.core.questions.consistency import apply_single_like_consistency
 from surveycore.core.questions.utils import OPTION_FILL_AI_TOKEN
 from surveycore.core.task import ExecutionConfig, ExecutionState
 from surveycore.network.http import bind
+from surveycore.providers.answering import builders as shared_builders
 from surveycore.providers.contracts import SurveyQuestionMeta
-from surveycore.tencent.provider import answering_builders as qq_builders
 from surveycore.tencent.provider import http_runtime as qq_http
-from surveycore.wjx.provider import answering_builders as wjx_builders
 from surveycore.wjx.provider import http_runtime as wjx_http
 
 
@@ -226,8 +225,7 @@ async def test_http_rules_see_prior_answers_and_distribution_commits_to_slot(
             "target_option_indices": [1],
         }],
     )
-    builders = wjx_builders if provider == "wjx" else qq_builders
-    monkeypatch.setattr(builders, "weighted_index", lambda weights: weights.index(max(weights)))
+    monkeypatch.setattr(shared_builders, "weighted_index", lambda weights: weights.index(max(weights)))
     http_survey(provider, config)
     state = ExecutionState(config=config)
     posted = []

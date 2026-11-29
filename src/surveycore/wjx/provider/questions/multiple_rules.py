@@ -2,20 +2,10 @@ import logging
 import random
 from typing import List, Optional, Set, Tuple
 
-_WARNED_PROB_MISMATCH: Set[int] = set()
+from surveycore.providers.answering.selection import (
+    ordered_selected_indices as _normalize_selected_indices,
+)
 
-def _normalize_selected_indices(indices: List[int], option_count: int) -> List[int]:
-    
-    normalized: List[int] = []
-    seen: Set[int] = set()
-    for idx in indices:
-        if idx in seen:
-            continue
-        if idx < 0 or idx >= option_count:
-            continue
-        seen.add(idx)
-        normalized.append(idx)
-    return normalized
 
 def _resolve_rule_sets(
     must_select_indices: Set[int],

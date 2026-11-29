@@ -14,12 +14,9 @@ import surveycore.network.http as http_client
 from surveycore.app.config import DEFAULT_HTTP_HEADERS, DEFAULT_USER_AGENT, USER_AGENT_PRESETS
 from surveycore.core.ai.batch_runtime import assert_no_free_ai_placeholders_in_actions
 from surveycore.core.modes.duration_control import sample_answer_duration_seconds
-from surveycore.core.persona.context import record_answer
-from surveycore.core.questions.distribution import record_pending_distribution_choice
 from surveycore.core.task import ExecutionConfig, ExecutionState
 from surveycore.core.user_agent import UserAgentProfile
 from surveycore.providers.answering import AnswerAction
-from surveycore.providers.answering.recording import record_answer_action
 from surveycore.providers.contracts import SurveyQuestionMeta
 from surveycore.providers.errors import (
     SubmissionVerificationRequiredError,
@@ -30,7 +27,7 @@ from surveycore.providers.errors import (
     SurveyProviderUnavailableAtRuntimeError,
     SurveyStoppedError,
 )
-from surveycore.providers.http_logic import HttpLogicPlan, build_http_logic_plan
+from surveycore.providers.http_logic import HttpLogicPlan, plan_submission_actions
 from surveycore.providers.http_progress import update_http_submit_step
 from surveycore.wjx.provider.answering_builders import build_answer_action
 from surveycore.wjx.provider.html_parser import _extract_empty_gapfill_question_numbers
@@ -283,17 +280,6 @@ def _submitdata_from_actions(
     return "}".join(parts)
 
 
-def _record_action(ctx: ExecutionState, action: AnswerAction, thread_name: str = "") -> None:
-    record_answer_action(
-        ctx,
-        action,
-        record_answer_fn=record_answer,
-        record_pending_distribution_choice_fn=record_pending_distribution_choice,
-        default_fill_text="",
-        thread_name=thread_name,
-    )
-
-
 def _question_error_label(config: ExecutionConfig, question_num: int) -> str:
     try:
         question = (config.questions_metadata or {}).get(int(question_num))
@@ -404,33 +390,11 @@ async def _build_action_plan(
     stop_signal: Any,
     thread_name: str = "",
 ) -> HttpLogicPlan:
-    questions = _question_items(config)
-    for question in questions:
-        if stop_signal is not None and stop_signal.is_set():
-            return HttpLogicPlan(actions=())
-        if bool(getattr(question, "unsupported", False)):
-            raise RuntimeError(f"问卷星第{question.num}题暂不支持：{question.unsupported_reason or question.type_code}")
-
-    async def _build_action(question: SurveyQuestionMeta) -> AnswerAction | None:
-        if stop_signal is not None and stop_signal.is_set():
-            return None
-        action = await build_answer_action(
-            None,
-            question,
-            ctx,
-            psycho_plan=psycho_plan,
-            thread_name=thread_name,
-            allow_ai_placeholder=False,
-        )
-        if action is not None:
-            _record_action(ctx, action, thread_name)
-        return action
-
-    plan = await build_http_logic_plan(
-        questions,
-        build_action=_build_action,
+    plan = await plan_submission_actions(
+        _question_items(config), ctx, build_answer=build_answer_action, provider_label="问卷星",
+        psycho_plan=psycho_plan, stop_signal=stop_signal, thread_name=thread_name,
     )
-    return plan
+    return plan if plan is not None else HttpLogicPlan(actions=())
 
 
 def _sample_ktimes(config: ExecutionConfig) -> int:
@@ -537,24 +501,21 @@ async def brush_wjx_http(
         submit_proxies = _proxy_arg(submit_proxy_address)
         if str(submit_proxy_address or "").strip():
             logging.debug("问卷星 HTTP 提交使用随机IP：%s", mask_proxy_for_log(submit_proxy_address))
-        try:
-            response = await http_client.apost(
-                submit_url,
-                params=params,
-                data={"submitdata": submitdata, "sceneId": scene_id},
-                headers={
-                    **headers,
-                    "Accept": "text/plain, */*; q=0.01",
-                    "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-                    "Origin": f"https://{domain}",
-                    "X-Requested-With": "XMLHttpRequest",
-                },
-                timeout=_WJX_SUBMIT_TIMEOUT_SECONDS,
-                proxies=submit_proxies,
-            )
-            response.raise_for_status()
-        except Exception:
-            raise
+        response = await http_client.apost(
+            submit_url,
+            params=params,
+            data={"submitdata": submitdata, "sceneId": scene_id},
+            headers={
+                **headers,
+                "Accept": "text/plain, */*; q=0.01",
+                "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                "Origin": f"https://{domain}",
+                "X-Requested-With": "XMLHttpRequest",
+            },
+            timeout=_WJX_SUBMIT_TIMEOUT_SECONDS,
+            proxies=submit_proxies,
+        )
+        response.raise_for_status()
         await update_http_submit_step(ctx, thread_name, "校验结果")
         response_text = str(response.text or "").strip()
         if classify_wjx_submit_response(response_text) != WjxSubmitResult.SUCCESS:

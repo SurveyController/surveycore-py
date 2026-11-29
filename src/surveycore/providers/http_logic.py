@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Optional, Sequence
+from typing import Any, Awaitable, Callable, Optional, Protocol, Sequence
 
+from surveycore.core.task import ExecutionState
 from surveycore.providers.answering import AnswerAction
+from surveycore.providers.answering.recording import record_submission_action
 from surveycore.providers.contracts import (
     LOGIC_PARSE_STATUS_COMPLETE,
     LOGIC_PARSE_STATUS_UNKNOWN,
@@ -20,6 +22,50 @@ class HttpLogicPlan:
     actions: tuple[AnswerAction, ...]
     skipped_question_nums: tuple[int, ...] = ()
     terminated_early: bool = False
+
+
+class _AnswerBuilder(Protocol):
+    async def __call__(
+        self,
+        driver: Any,
+        question: SurveyQuestionMeta,
+        ctx: ExecutionState,
+        *,
+        psycho_plan: Any,
+        thread_name: str,
+        allow_ai_placeholder: bool,
+    ) -> AnswerAction | None: ...
+
+
+async def plan_submission_actions(
+    questions: Sequence[SurveyQuestionMeta],
+    ctx: ExecutionState,
+    *,
+    build_answer: _AnswerBuilder,
+    provider_label: str,
+    psycho_plan: Any,
+    stop_signal: Any,
+    thread_name: str,
+) -> HttpLogicPlan | None:
+    for question in questions:
+        if stop_signal is not None and stop_signal.is_set():
+            return None
+        if bool(getattr(question, "unsupported", False)):
+            reason = question.unsupported_reason or question.type_code
+            raise RuntimeError(f"{provider_label}第{question.num}题暂不支持：{reason}")
+
+    async def build_action(question: SurveyQuestionMeta) -> AnswerAction | None:
+        if stop_signal is not None and stop_signal.is_set():
+            return None
+        action = await build_answer(
+            None, question, ctx, psycho_plan=psycho_plan, thread_name=thread_name,
+            allow_ai_placeholder=False,
+        )
+        if action is not None:
+            record_submission_action(ctx, action, thread_name)
+        return action
+
+    return await build_http_logic_plan(questions, build_action=build_action)
 
 
 def _jump_rule_terminates_survey(rule: Any) -> bool:

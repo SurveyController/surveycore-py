@@ -15,14 +15,12 @@ import httpx
 
 from surveycore.app.config import DEFAULT_HTTP_HEADERS, DEFAULT_USER_AGENT
 from surveycore.core.modes.duration_control import sample_answer_duration_seconds
-from surveycore.core.persona.context import record_answer
-from surveycore.core.questions.distribution import record_pending_distribution_choice
 from surveycore.core.task import ExecutionConfig, ExecutionState
 from surveycore.core.user_agent import UserAgentProfile
 from surveycore.network.http import current_client
 from surveycore.providers.answering import AnswerAction
 from surveycore.providers.answering.option_fill import option_fill_text_map
-from surveycore.providers.answering.recording import record_answer_action
+from surveycore.providers.answering.recording import record_submission_action as _record_action
 from surveycore.providers.contracts import SurveyQuestionMeta
 from surveycore.providers.errors import SubmitProxyUnavailableError
 from surveycore.providers.http_logic import build_http_logic_plan
@@ -419,16 +417,6 @@ async def _build_actions(
         build_action=_build_action,
     )
     return list(plan.actions)
-
-
-def _record_action(ctx: ExecutionState, action: AnswerAction) -> None:
-    record_answer_action(
-        ctx,
-        action,
-        record_answer_fn=record_answer,
-        record_pending_distribution_choice_fn=record_pending_distribution_choice,
-        default_fill_text="",
-    )
 
 
 def _normalize_id(value: Any) -> Any:

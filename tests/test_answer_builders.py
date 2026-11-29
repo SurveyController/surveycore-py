@@ -8,6 +8,7 @@ from surveycore.config import dumps_config, loads_config
 from surveycore.core.questions import utils as question_utils
 from surveycore.core.task import ExecutionConfig, ExecutionState
 from surveycore.credamo.provider import answering_builders as credamo_builders
+from surveycore.providers.answering import builders as shared_builders
 from surveycore.providers.contracts import SurveyQuestionMeta
 from surveycore.tencent.provider import answering_builders as qq_builders
 from surveycore.wjx.provider import answering_builders as wjx_builders
@@ -208,7 +209,7 @@ async def test_wjx_multiple_builders_cover_random_and_weighted_selection(monkeyp
 @pytest.mark.asyncio
 async def test_wjx_matrix_slider_order_and_unsupported_dispatch(monkeypatch) -> None:
     monkeypatch.setattr(
-        wjx_builders,
+        shared_builders,
         "get_tendency_index",
         lambda _count, _probs, **kwargs: int(kwargs.get("row_index") or 0),
     )
@@ -254,9 +255,9 @@ async def test_wjx_matrix_slider_order_and_unsupported_dispatch(monkeypatch) -> 
 
 @pytest.mark.asyncio
 async def test_qq_builders_cover_all_supported_question_kinds(monkeypatch) -> None:
-    monkeypatch.setattr(qq_builders, "weighted_index", lambda probabilities: probabilities.index(max(probabilities)))
-    monkeypatch.setattr(qq_builders, "get_tendency_index", lambda *_args, **kwargs: int(kwargs.get("row_index") or 1))
-    monkeypatch.setattr(qq_builders.random, "random", lambda: 0.0)
+    monkeypatch.setattr(shared_builders, "weighted_index", lambda probabilities: probabilities.index(max(probabilities)))
+    monkeypatch.setattr(shared_builders, "get_tendency_index", lambda *_args, **kwargs: int(kwargs.get("row_index") or 1))
+    monkeypatch.setattr(shared_builders.random, "random", lambda: 0.0)
 
     cases = [
         (
