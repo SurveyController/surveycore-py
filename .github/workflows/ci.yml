@@ -12,20 +12,12 @@ permissions:
 
 jobs:
   test:
-    name: Tests / ${{ matrix.os }} / ${{ matrix.arch }} / Python ${{ matrix.python-version }}
-    runs-on: ${{ matrix.runner }}
+    name: Tests / Linux / amd64 / Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: Linux
-            arch: amd64
-            runner: ubuntu-24.04
-            python-version: "3.15.2"
-          - os: Linux
-            arch: amd64
-            runner: ubuntu-24.04
-            python-version: "3.11.0"
+        python-version: ["3.15.2", "3.11.0"]
 
     steps:
       - name: Check out source
