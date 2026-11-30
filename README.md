@@ -108,6 +108,16 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+## 贡献者
+
+感谢以下贡献者对本项目的支持：
+
+<div style="display: flex; gap: 10px;">
+  <a href="https://github.com/Quchaosheng">
+    <img src="https://github.com/Quchaosheng.png" width="50" height="50" alt="Quchaosheng" style="border-radius: 50%;" />
+  </a>
+</div>
+
 ## GPL-3.0 License
 
 您有权免费使用、修改和分发该软件。
