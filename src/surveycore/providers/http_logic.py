@@ -283,7 +283,7 @@ async def build_http_logic_plan(
     skipped_question_nums: list[int] = []
     jump_target_num: Optional[int] = None
 
-    for question in ordered_questions:
+    for question_index, question in enumerate(ordered_questions):
         question_num = int(getattr(question, "num", 0) or 0)
         if question_num <= 0:
             continue
@@ -309,6 +309,9 @@ async def build_http_logic_plan(
             if jump_target is None:
                 continue
             if terminates_survey or jump_target > max_question_num:
+                skipped_question_nums.extend(
+                    item.num for item in ordered_questions[question_index + 1 :]
+                )
                 return HttpLogicPlan(
                     actions=tuple(actions),
                     skipped_question_nums=tuple(skipped_question_nums),

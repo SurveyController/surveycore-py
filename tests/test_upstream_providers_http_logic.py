@@ -106,6 +106,7 @@ async def test_http_logic_jump_can_terminate_early() -> None:
     plan = await build_http_logic_plan(questions, build_action=_choice_action)
 
     assert [action.question_num for action in plan.actions] == [1]
+    assert plan.skipped_question_nums == (2, 3)
     assert plan.terminated_early is True
 
 

@@ -260,9 +260,7 @@ def _extract_display_heading_text(question_div) -> str:
 
 def _count_text_inputs(question_div) -> int:
     try:
-        nodes = question_div.css(
-            "input, textarea, span[class], div[class], span[contenteditable], div[contenteditable]"
-        )
+        nodes = question_div.css("input, textarea, span, div")
         candidates = [
             node
             for node in nodes
@@ -339,7 +337,7 @@ def _extract_text_input_labels(question_div) -> List[str]:
                     current = current.prev
                     continue
                 break
-            if name in {"br"}:
+            if name == "br" or (name == "div" and parts):
                 break
             text = _normalize_html_text(current.text(separator=" ", strip=True))
             if text:

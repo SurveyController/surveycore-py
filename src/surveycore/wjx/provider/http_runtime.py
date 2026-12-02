@@ -31,6 +31,7 @@ from surveycore.providers.http_logic import HttpLogicPlan, plan_submission_actio
 from surveycore.providers.http_progress import update_http_submit_step
 from surveycore.wjx.provider.answering_builders import build_answer_action
 from surveycore.wjx.provider.html_parser import _extract_empty_gapfill_question_numbers
+from surveycore.wjx.provider.multilevel import MULTILEVEL_DROPDOWN
 from surveycore.wjx.provider.parser import _raise_wjx_page_state_errors
 from surveycore.wjx.provider.regexes import WJX_SCENE_ID_PATTERNS
 
@@ -234,13 +235,17 @@ def _skipped_submitdata_answer(question: SurveyQuestionMeta) -> str:
     type_code = str(getattr(question, "type_code", "") or "").strip()
     option_count = max(1, int(getattr(question, "options", 0) or 0))
     rows = max(1, int(getattr(question, "rows", 1) or 1))
+    if question.provider_type == MULTILEVEL_DROPDOWN:
+        return "(跳过)"
     if type_code in {"3", "4", "5", "7"}:
         return "-3"
     if type_code == "11":
         return ",".join("-3" for _ in range(option_count))
     if type_code == "6":
         return ",".join(f"{row_index + 1}!-3" for row_index in range(rows))
-    if type_code in {"1", "2", "8", "9", "33", "34"}:
+    if type_code in {"9", "33", "34"}:
+        return "^".join(["(跳过)"] * max(1, question.text_inputs))
+    if type_code in {"1", "2", "8"}:
         return "(跳过)"
     return "-3"
 

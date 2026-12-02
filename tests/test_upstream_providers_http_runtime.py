@@ -101,11 +101,13 @@ def test_wjx_submitdata_keeps_frontend_skip_placeholders() -> None:
             SurveyQuestionMeta(
                 num=5, title="多选", type_code="4", option_texts=["A", "B"], options=2
             ),
+            SurveyQuestionMeta(num=6, title="普通下拉", type_code="7"),
+            SurveyQuestionMeta(num=7, title="多级下拉", type_code="7", provider_type="multilevel_dropdown"),
         ],
-        skipped_question_nums=(2, 3, 4),
+        skipped_question_nums=(2, 3, 4, 6, 7),
     )
 
-    assert submitdata == "1$2}2$-3,-3,-3}3$-3}4$(跳过)}5$1|2"
+    assert submitdata == "1$2}2$-3,-3,-3}3$-3}4$(跳过)}5$1|2}6$-3}7$(跳过)"
 
 
 def test_wjx_default_ktimes_uses_90_seconds_with_jitter(monkeypatch) -> None:

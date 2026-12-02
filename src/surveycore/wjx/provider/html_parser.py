@@ -304,6 +304,10 @@ def parse_survey_questions_from_html(html: str) -> List[Dict[str, Any]]:
                 slider_min, slider_max, slider_step = _extract_slider_range(question_div, question_number)
             text_input_count = 0 if is_multilevel else _count_text_inputs(question_div)
             text_input_labels = _extract_text_input_labels(question_div) if text_input_count > 1 else []
+            if text_input_count == 1 and type_code in {"1", "2"} and question_div.css_first(
+                'input[verify="姓名"], textarea[verify="姓名"]'
+            ):
+                text_input_labels = ["姓名"]
             has_gapfill = str(question_div.attributes.get("gapfill") or "").strip() == "1"
             is_text_like_question = _should_treat_question_as_text_like(
                 type_code,

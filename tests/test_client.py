@@ -1,4 +1,6 @@
+import re
 from typing import Any, cast
+from urllib.parse import parse_qs
 
 import httpx
 import pytest
@@ -79,6 +81,103 @@ async def test_parse_wjx_returns_public_definition() -> None:
     assert definition.questions[0].type_code == "3"
     assert definition.questions[0].provider_type == "3"
     assert definition.questions[0].option_texts == ("甲", "乙")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("first_choice", "second_choice", "expected"),
+    [
+        pytest.param(1, 2, "1$1}2$2}3$-3}4$}5$(跳过)^(跳过)^(跳过)}6$(跳过)}7$(跳过)", id="end"),
+        pytest.param(1, 1, "1$1}2$1}3$1}4$}5$张三^28^13800000000}6$简答内容}7$李四", id="continue"),
+        pytest.param(2, 2, "1$2}2$-3}3$1}4$}5$张三^28^13800000000}6$简答内容}7$李四", id="hidden"),
+    ],
+)
+async def test_wjx_submit_with_related_question_and_jump_to_end(
+    first_choice: int, second_choice: int, expected: str,
+) -> None:
+    url = "https://v.wjx.cn/vm/branch.aspx"
+    html = """
+    <div id="divQuestion"><fieldset>
+      <div topic="1" type="3">
+        <div class="ui-controlgroup">
+          <div><input type="radio" value="1"><span class="label">显示</span></div>
+          <div><input type="radio" value="2"><span class="label">隐藏</span></div>
+        </div>
+      </div>
+      <div topic="2" type="3" relation="1,1" style="display:none;" hasjump="1">
+        <div class="ui-controlgroup">
+          <div><input type="radio" value="1"><span class="label">选项一</span></div>
+          <div><input type="radio" value="2" jumpto="1"><span class="label">选项二</span></div>
+        </div>
+      </div>
+      <div topic="3" type="3"><input type="radio" value="1"></div>
+      <div topic="4" type="9" gapfill="1" relation="0" style="display:none;"></div>
+      <div topic="5" type="9" gapfill="1" req="1">
+        姓名：<input type="text" style="display:none" id="q5_1">
+        <label class="textEdit"><span class="textCont" contenteditable="true"></span></label>
+        年龄：<input type="text" style="display:none" id="q5_2">
+        <label class="textEdit"><span class="textCont" contenteditable="true"></span></label>岁
+        <div style="margin-top:8px;"></div>电话：<input type="text" style="display:none" id="q5_3">
+        <label class="textEdit"><span class="textCont" contenteditable="true"></span></label>
+      </div>
+      <div topic="6" type="2" req="1"><textarea id="q6"></textarea></div>
+      <div topic="7" type="1" req="1"><input type="text" id="q7" verify="姓名"></div>
+    </fieldset></div>
+    """
+    posted: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, text=html)
+        assert request.method == "POST"
+        assert request.url.path == "/joinnew/processjq.ashx"
+        posted.extend(parse_qs(request.content.decode())["submitdata"])
+        return httpx.Response(200, text="10〒/wjx/join/complete.aspx")
+
+    questions = [
+        QuestionConfig("single", [int(first_choice == n) for n in (1, 2)], option_count=2, question_num=1),
+        QuestionConfig("single", [int(second_choice == n) for n in (1, 2)], option_count=2, question_num=2),
+        QuestionConfig("single", [1], option_count=1, question_num=3),
+        QuestionConfig("multi_text", [1], texts=["张三||28||13800000000"], question_num=5),
+        QuestionConfig("text", [1], texts=["简答内容"], question_num=6),
+        QuestionConfig("text", [1], texts=["李四"], question_num=7),
+    ]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = SurveyClient(http_client)
+        survey = await client.parse(url)
+        config = RunConfig(url=url, questions=questions, reliability_mode=False)
+        result = await client.submit(SubmissionRequest(config, survey))
+
+    assert result.success, result.error
+    assert posted == [expected]
+    assert [question.num for question in survey.questions] == [1, 2, 3, 5, 6, 7]
+    assert [question.text_inputs for question in survey.questions[-3:]] == [3, 1, 1]
+    assert survey.questions[-3].text_input_labels == ("姓名", "年龄", "电话")
+    assert survey.questions[-1].text_input_labels == ("姓名",)
+
+
+@pytest.mark.asyncio
+async def test_wjx_name_question_default_uses_name_text() -> None:
+    url = "https://v.wjx.cn/vm/name.aspx"
+    html = """
+    <div id="divQuestion"><div topic="1" type="1" req="1">
+      <input type="text" id="q1" verify="姓名">
+    </div></div>
+    """
+    posted: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, text=html)
+        posted.extend(parse_qs(request.content.decode())["submitdata"])
+        return httpx.Response(200, text="10〒/wjx/join/complete.aspx")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        results = [result async for result in SurveyClient(http_client).run(RunConfig(url=url))]
+
+    assert len(results) == 1 and results[0].success
+    assert len(posted) == 1
+    assert re.fullmatch(r"1\$[\u3400-\u4db5\u4e00-\u9fcb·]{2,15}", posted[0])
 
 
 @pytest.mark.asyncio

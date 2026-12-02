@@ -126,6 +126,11 @@ def _default_entry(
         entry.texts = [DEFAULT_FILL_TEXT]
         if kind == "multi_text":
             entry.multi_text_blank_modes = _infer_multi_text_blank_modes(question, int(question.get("text_inputs") or 0))
+        elif (
+            not question.get("forced_texts")
+            and tuple(question.get("text_input_labels") or ()) == ("姓名",)
+        ):
+            entry.text_random_mode = _TEXT_RANDOM_NAME
     return entry
 
 
