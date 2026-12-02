@@ -9,18 +9,31 @@ from surveycore.runtime import completed_results
 async def test_results_are_yielded_in_completion_order_with_bounded_concurrency() -> None:
     active = 0
     maximum_active = 0
+    first_can_finish = asyncio.Event()
+    third_can_finish = asyncio.Event()
 
     async def operation(index: int) -> int:
         nonlocal active, maximum_active
         active += 1
         maximum_active = max(maximum_active, active)
         try:
-            await asyncio.sleep({1: 0.03, 2: 0.01, 3: 0.02}[index])
+            if index == 1:
+                await first_can_finish.wait()
+            elif index == 3:
+                await third_can_finish.wait()
             return index
         finally:
             active -= 1
 
-    results = [item async for item in completed_results(3, 2, operation)]
+    results = []
+    async with asyncio.timeout(5):
+        async for item in completed_results(3, 2, operation):
+            results.append(item)
+            if item == 2:
+                first_can_finish.set()
+            elif item == 1:
+                third_can_finish.set()
+
     assert results == [2, 1, 3]
     assert maximum_active == 2
 
