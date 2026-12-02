@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -184,8 +185,11 @@ async def test_wjx_submit_timing_uses_configured_answer_duration(monkeypatch) ->
     monkeypatch.setattr(wjx_http, "_load_wjx_page", fake_load)
     monkeypatch.setattr(wjx_http, "build_answer_action", fake_build_action)
     monkeypatch.setattr(wjx_http.http_client, "apost", fake_post)
-    page_start = int(
-        wjx_http.datetime.strptime("2026/5/30 1:23:18", "%Y/%m/%d %H:%M:%S").timestamp()
+    page_start = int(datetime(2026, 5, 29, 17, 23, 18, tzinfo=UTC).timestamp())
+    monkeypatch.setattr(
+        wjx_http,
+        "datetime",
+        SimpleNamespace(fromtimestamp=lambda seconds, tz=UTC: datetime.fromtimestamp(seconds, tz)),
     )
     monkeypatch.setattr(wjx_http.time, "time", lambda: float(page_start + 5))
     monkeypatch.setattr(wjx_http.random, "gauss", lambda center, _std: center)

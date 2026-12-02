@@ -6,7 +6,7 @@ import random
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlparse
 
@@ -44,6 +44,7 @@ _WJX_SUBMISSION_VERIFICATION_MARKERS = (
 )
 _WJX_PAGE_LOAD_TIMEOUT_SECONDS = 20
 _WJX_SUBMIT_TIMEOUT_SECONDS = 30
+_WJX_TIMEZONE = timezone(timedelta(hours=8))
 
 
 class WjxSubmitResult:
@@ -97,7 +98,7 @@ def _submit_domain(url: str) -> str:
 
 
 def _format_wjx_starttime(timestamp_seconds: int) -> str:
-    dt = datetime.fromtimestamp(int(timestamp_seconds))
+    dt = datetime.fromtimestamp(int(timestamp_seconds), _WJX_TIMEZONE)
     return f"{dt.year}/{dt.month}/{dt.day} {dt.hour}:{dt.minute}:{dt.second}"
 
 
