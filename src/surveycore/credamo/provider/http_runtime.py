@@ -8,7 +8,8 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, replace
-from typing import Any, Mapping
+from itertools import pairwise
+from typing import Any, Mapping, Sequence
 from urllib.parse import urlparse
 
 import httpx
@@ -21,6 +22,7 @@ from surveycore.network.http import current_client
 from surveycore.providers.answering import AnswerAction
 from surveycore.providers.answering.option_fill import option_fill_text_map
 from surveycore.providers.answering.recording import record_submission_action as _record_action
+from surveycore.providers.common import SURVEY_PROVIDER_CREDAMO, make_provider_question_key
 from surveycore.providers.contracts import SurveyQuestionMeta
 from surveycore.providers.errors import SubmitProxyUnavailableError
 from surveycore.providers.http_logic import build_http_logic_plan
@@ -292,6 +294,37 @@ def _raw_questions_by_num(raw_questions: list[Mapping[str, Any]]) -> dict[int, M
     return result
 
 
+def _numbered_raw_questions(raw_questions: Sequence[Mapping[str, Any]]) -> dict[int, Mapping[str, Any]]:
+    numbers = [_raw_question_num(question, index) for index, question in enumerate(raw_questions, 1)]
+    if any(previous >= current for previous, current in pairwise(numbers)):
+        return dict(enumerate(raw_questions, 1))
+    return dict(zip(numbers, raw_questions, strict=True))
+
+
+def _raw_questions_for_submission(
+    config: ExecutionConfig, raw_questions: Sequence[Mapping[str, Any]],
+) -> dict[int, Mapping[str, Any]]:
+    raw_by_id: dict[str, Mapping[str, Any]] = {}
+    for raw in raw_questions:
+        question_id = str(raw.get("questionId") or raw.get("qstId") or "").strip()
+        if not question_id:
+            continue
+        if question_id in raw_by_id:
+            raise RuntimeError(f"见数详情返回了重复的题目 ID：{question_id}")
+        raw_by_id[question_id] = raw
+    by_num = _numbered_raw_questions(raw_questions)
+    result: dict[int, Mapping[str, Any]] = {}
+    for num, question in config.questions_metadata.items():
+        question_id = str(question.provider_question_id or "").strip()
+        raw = raw_by_id.get(question_id)
+        if raw is None and question_id in {"", str(num)}:
+            raw = by_num.get(num)
+        if raw is None:
+            raise RuntimeError(f"见数第{num}题未在接口详情中找到：{question_id}")
+        result[num] = raw
+    return result
+
+
 def _raw_question_type(raw_question: Mapping[str, Any]) -> int:
     try:
         return int(raw_question.get("questionType") or 0)
@@ -370,14 +403,15 @@ def _question_items(
 
 
 def _config_entry_for_question(config: ExecutionConfig, question: SurveyQuestionMeta) -> tuple[str, int] | None:
-    question_num = int(getattr(question, "num", 0) or 0)
-    entry = (config.question_config_index_map or {}).get(question_num)
-    if entry is not None:
-        return entry
-    provider_id = str(getattr(question, "provider_question_id", "") or "").strip()
-    if provider_id:
-        return (config.provider_question_config_index_map or {}).get(provider_id)
-    return None
+    provider_key = make_provider_question_key(
+        SURVEY_PROVIDER_CREDAMO, question.provider_page_id, question.provider_question_id,
+    )
+    provider_entries = config.provider_question_config_index_map
+    return (
+        provider_entries.get(provider_key)
+        or provider_entries.get(question.provider_question_id)
+        or config.question_config_index_map.get(question.num)
+    )
 
 
 async def _build_actions(
@@ -402,6 +436,10 @@ async def _build_actions(
         if entry is None:
             return None
         entry_type, config_index = entry
+        if entry_type in {"single", "dropdown", "scale", "score"}:
+            choices = _as_mapping_list(raw_by_num[question.num].get("choices"))
+            forced = _forced_index_from_config(config, question.num, choices)
+            question = replace(question, forced_option_index=forced)
         return build_answer_action(
             root_index=int(getattr(question, "num", 0) or 0) - 1,
             question_num=int(getattr(question, "num", 0) or 0),
@@ -475,15 +513,12 @@ def _choice_index_by_text(choices: list[Mapping[str, Any]], target_text: str) ->
 
 def _forced_index_from_config(
     config: ExecutionConfig | None,
-    action: AnswerAction,
+    question_num: int,
     choices: list[Mapping[str, Any]],
 ) -> int | None:
     if config is None:
         return None
-    try:
-        question = (config.questions_metadata or {}).get(int(action.question_num or 0))
-    except Exception:
-        question = None
+    question = config.questions_metadata.get(question_num)
     if question is None:
         return None
     forced_text = str(getattr(question, "forced_option_text", "") or "").strip()
@@ -508,7 +543,7 @@ def _selected_choice_index(
     *,
     config: ExecutionConfig | None = None,
 ) -> int:
-    forced = _forced_index_from_config(config, action, choices)
+    forced = _forced_index_from_config(config, int(action.question_num or 0), choices)
     if forced is not None:
         return forced
     return int(action.selected_indices[0] if action.selected_indices else 0)
@@ -807,7 +842,7 @@ async def brush_credamo_http(
         raw_questions = _iter_raw_questions(detail_data)
         if not raw_questions:
             raise RuntimeError("见数详情接口未返回可提交题目")
-        raw_by_num = _raw_questions_by_num(raw_questions)
+        raw_by_num = _raw_questions_for_submission(config, raw_questions)
 
         await update_http_submit_step(ctx, thread_name, "生成答案")
         actions = await _build_actions(

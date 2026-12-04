@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
@@ -9,7 +10,11 @@ from urllib.parse import urlparse
 import surveycore.network.http as http_client
 from surveycore.app.config import DEFAULT_HTTP_HEADERS
 from surveycore.providers.common import SURVEY_PROVIDER_QQ
-from surveycore.providers.contracts import LOGIC_PARSE_STATUS_UNKNOWN
+from surveycore.providers.contracts import (
+    LOGIC_PARSE_STATUS_COMPLETE,
+    LOGIC_PARSE_STATUS_INCOMPLETE,
+    LOGIC_PARSE_STATUS_UNKNOWN,
+)
 from surveycore.tencent.provider.question_types import QQ_QUESTION_TYPES, qq_provider_type
 
 QQ_PROVIDER_TYPE_TO_INTERNAL = {
@@ -299,9 +304,10 @@ def _build_qq_parse_result(
     *,
     raw_title: Any,
     empty_error_message: str,
+    raw_rule: Any = None,
 ) -> Tuple[List[Dict[str, Any]], str]:
     title = _normalize_qq_title(raw_title or "")
-    info = _standardize_qq_questions(questions)
+    info = _standardize_qq_questions(questions, raw_rule=raw_rule)
     if not info:
         raise RuntimeError(empty_error_message)
     return info, title
@@ -356,6 +362,7 @@ async def _fetch_qq_survey_via_http(survey_id: str, hash_value: str) -> Tuple[Li
                 questions,
                 raw_title=meta_data.get("title") or "",
                 empty_error_message=f"腾讯问卷解析结果为空（locale={locale}）",
+                raw_rule=meta_data.get("rule"),
             )
         except Exception as exc:
             _raise_if_qq_login_required(exc)
@@ -718,6 +725,7 @@ def _attach_qq_logic_metadata(
         has_jump = False
         has_source_display_logic = False
         exact_logic_parsed = False
+        incomplete = False
 
         question_jump_target = _resolve_qq_jump_target_num(
             raw_question.get("goto"),
@@ -737,6 +745,7 @@ def _attach_qq_logic_metadata(
             exact_logic_parsed = True
         elif raw_question.get("goto") not in (None, "", [], {}, False):
             has_jump = True
+            incomplete = True
 
         for option_index, option in enumerate(options):
             if not isinstance(option, dict):
@@ -760,6 +769,7 @@ def _attach_qq_logic_metadata(
                 exact_logic_parsed = True
             elif option.get("goto") not in (None, "", [], {}, False):
                 has_jump = True
+                incomplete = True
 
             display_payload = option.get("display")
             if display_payload in (None, "", [], {}, False):
@@ -767,11 +777,13 @@ def _attach_qq_logic_metadata(
             has_source_display_logic = True
             target_question_ids = _extract_qq_question_refs(display_payload)
             if not target_question_ids:
+                incomplete = True
                 continue
             exact_logic_parsed = True
             for target_question_id in target_question_ids:
                 target_question_num = question_num_by_provider_id.get(target_question_id)
                 if not target_question_num:
+                    incomplete = True
                     continue
                 source_targets.setdefault(provider_question_id, []).append(
                     {
@@ -858,13 +870,102 @@ def _attach_qq_logic_metadata(
             or normalized_question.get("has_display_condition")
             or normalized_question.get("has_dependent_display_logic")
         )
-        if has_any_logic and exact_logic_parsed:
-            normalized_question["logic_parse_status"] = "complete"
+        if incomplete:
+            normalized_question["logic_parse_status"] = LOGIC_PARSE_STATUS_INCOMPLETE
+        elif has_any_logic and exact_logic_parsed:
+            normalized_question["logic_parse_status"] = LOGIC_PARSE_STATUS_COMPLETE
         elif has_any_logic:
             normalized_question["logic_parse_status"] = LOGIC_PARSE_STATUS_UNKNOWN
 
 
-def _standardize_qq_questions(questions: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+def _attach_qq_rule_model(
+    raw_rule: Any,
+    questions: Sequence[Mapping[str, Any]],
+    normalized: List[Dict[str, Any]],
+) -> None:
+    if raw_rule in (None, ""):
+        return
+    try:
+        document = json.loads(raw_rule) if isinstance(raw_rule, str) else raw_rule
+    except json.JSONDecodeError as exc:
+        raise ValueError("腾讯问卷元数据 rule 不是有效 JSON") from exc
+    if not isinstance(document, dict):
+        raise ValueError("腾讯问卷元数据 rule 格式异常")
+    statements = document.get("model", [])
+    if not isinstance(statements, list):
+        raise ValueError("腾讯问卷元数据 rule.model 格式异常")
+    if not statements:
+        return
+    if document.get("version") != "3.0":
+        raise ValueError("腾讯问卷元数据 rule 版本暂不支持")
+
+    by_id = {item["provider_question_id"]: item for item in normalized}
+    raw_by_id = {str(item.get("id") or ""): item for item in questions}
+    for index, statement in enumerate(statements, 1):
+        statement = statement if isinstance(statement, dict) else {}
+        conditions = statement.get("condition")
+        actions = statement.get("expects")
+        group = conditions[0] if isinstance(conditions, list) and len(conditions) == 1 else None
+        condition = group.get("condition") if isinstance(group, dict) else None
+        subjects = condition.get("subjects") if isinstance(condition, dict) else None
+        if (
+            statement.get("type") != "ConditionStatement"
+            or not isinstance(condition, dict)
+            or condition.get("action") != "selectOn"
+            or not isinstance(subjects, list)
+            or len(subjects) != 1
+            or not isinstance(subjects[0], str)
+            or not isinstance(actions, list)
+            or not actions
+        ):
+            raise ValueError(f"腾讯问卷元数据第{index}条规则的条件暂不支持")
+        source_id, _, option_id = subjects[0].partition("::")
+        source = by_id.get(source_id)
+        options = raw_by_id.get(source_id, {}).get("options") or []
+        option_index = next(
+            (position for position, option in enumerate(options)
+             if isinstance(option, dict) and option_id and option.get("id") == option_id),
+            None,
+        )
+        if source is None or option_index is None or source["is_description"]:
+            raise ValueError(f"腾讯问卷元数据第{index}条规则缺少有效的来源选项")
+        for action in actions:
+            if not isinstance(action, dict):
+                raise ValueError(f"腾讯问卷元数据第{index}条规则的动作格式异常")
+            if action.get("action") == "BranchToAction" and action.get("from") == source_id:
+                target_id = action.get("to")
+                target = by_id.get(target_id) if isinstance(target_id, str) else None
+                if target is None or target["is_description"]:
+                    raise ValueError(f"腾讯问卷元数据第{index}条规则缺少有效的跳题目标")
+                source["has_jump"] = True
+                jump = {"option_index": option_index, "jumpto": target["num"]}
+                if not any(all(item.get(k) == v for k, v in jump.items()) for item in source["jump_rules"]):
+                    source["jump_rules"].append(jump)
+            elif action.get("action") == "ShowAction" and isinstance(action.get("objects"), list) and action["objects"]:
+                for target_id in action["objects"]:
+                    target = by_id.get(target_id) if isinstance(target_id, str) else None
+                    if target is None or target["is_description"]:
+                        raise ValueError(f"腾讯问卷元数据第{index}条规则缺少有效的显示目标")
+                    base = {"condition_mode": "selected", "condition_option_indices": [option_index]}
+                    inbound = {"condition_question_num": source["num"], **base}
+                    outbound = {"target_question_num": target["num"], **base}
+                    target["has_display_condition"] = True
+                    source["has_dependent_display_logic"] = True
+                    if inbound not in target["display_conditions"]:
+                        target["display_conditions"].append(inbound)
+                    if outbound not in source["controls_display_targets"]:
+                        source["controls_display_targets"].append(outbound)
+                    if target["logic_parse_status"] != LOGIC_PARSE_STATUS_INCOMPLETE:
+                        target["logic_parse_status"] = LOGIC_PARSE_STATUS_COMPLETE
+            else:
+                raise ValueError(f"腾讯问卷元数据第{index}条规则的动作暂不支持")
+        if source["logic_parse_status"] != LOGIC_PARSE_STATUS_INCOMPLETE:
+            source["logic_parse_status"] = LOGIC_PARSE_STATUS_COMPLETE
+
+
+def _standardize_qq_questions(
+    questions: Sequence[Mapping[str, Any]], *, raw_rule: Any = None,
+) -> List[Dict[str, Any]]:
     page_map = _build_page_number_map(questions)
     normalized: List[Dict[str, Any]] = []
     for idx, question in enumerate(questions, start=1):
@@ -937,6 +1038,7 @@ def _standardize_qq_questions(questions: Sequence[Mapping[str, Any]]) -> List[Di
             "required": bool(question.get("required", False)),
         })
     _attach_qq_logic_metadata(questions, normalized)
+    _attach_qq_rule_model(raw_rule, questions, normalized)
     return _assign_visible_display_numbers(_merge_same_page_descriptions_into_questions(normalized))
 
 

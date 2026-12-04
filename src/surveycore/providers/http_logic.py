@@ -94,9 +94,7 @@ def question_has_survey_logic(question: SurveyQuestionMeta) -> bool:
 
 def _logic_status_is_complete_enough(question: SurveyQuestionMeta) -> bool:
     logic_status = str(getattr(question, "logic_parse_status", "") or "").strip().lower()
-    if logic_status == LOGIC_PARSE_STATUS_COMPLETE:
-        return True
-    if logic_status != LOGIC_PARSE_STATUS_UNKNOWN:
+    if logic_status not in {LOGIC_PARSE_STATUS_COMPLETE, LOGIC_PARSE_STATUS_UNKNOWN}:
         return False
 
     if bool(getattr(question, "has_jump", False)) and not list(getattr(question, "jump_rules", []) or []):
@@ -133,7 +131,9 @@ def get_http_logic_fallback_reason(questions: Sequence[SurveyQuestionMeta]) -> s
             condition_mode = str(condition.get("condition_mode") or "selected").strip() or "selected"
             if source_question_num <= 0:
                 return f"第{question_num}题显隐条件缺少来源题号"
-            if source_question_num >= question_num:
+            if source_question_num == question_num or (
+                source_question_num > question_num and condition.get("evaluate_in_order") is not True
+            ):
                 return f"第{question_num}题显隐条件依赖未来题目"
             if condition_mode not in _SUPPORTED_CONDITION_MODES:
                 return f"第{question_num}题显隐条件模式不支持：{condition_mode}"
@@ -146,7 +146,9 @@ def get_http_logic_fallback_reason(questions: Sequence[SurveyQuestionMeta]) -> s
             except Exception:
                 target_question_num = 0
             condition_mode = str(target.get("condition_mode") or "selected").strip() or "selected"
-            if target_question_num <= question_num:
+            if target_question_num == question_num or (
+                target_question_num < question_num and target.get("evaluate_in_order") is not True
+            ):
                 return f"第{question_num}题控制显示规则存在回跳"
             if condition_mode not in _SUPPORTED_CONDITION_MODES:
                 return f"第{question_num}题控制显示模式不支持：{condition_mode}"
@@ -242,6 +244,7 @@ def _resolve_jump_target(
     selected_indices = _action_selected_indices(action)
     unconditional_target: Optional[int] = None
     unconditional_terminates = False
+    unconditional_rejects = False
     for rule in list(getattr(question, "jump_rules", []) or []):
         if not isinstance(rule, dict):
             continue
@@ -256,13 +259,26 @@ def _resolve_jump_target(
             option_index = int(rule.get("option_index") or 0)
         except Exception:
             option_index = 0
-        if option_index < 0:
+        mode = rule.get("condition_mode", "selected")
+        if mode in ("text_equals", "text_not_equals"):
+            answer = "\n".join(str(value or "").strip() for value in action.text_values if str(value or "").strip())
+            matched = (answer == rule.get("condition_value")) == (mode == "text_equals")
+        elif mode == "not_selected":
+            matched = option_index not in selected_indices
+        elif option_index < 0:
             if unconditional_target is None:
                 unconditional_target = jump_target
                 unconditional_terminates = terminates_survey
+                unconditional_rejects = rule.get("rejects_survey") is True
             continue
-        if option_index in selected_indices:
+        else:
+            matched = option_index in selected_indices
+        if matched:
+            if rule.get("rejects_survey") is True:
+                raise RuntimeError(f"第{question.num}题触发问卷拒收规则")
             return jump_target, terminates_survey
+    if unconditional_rejects:
+        raise RuntimeError(f"第{question.num}题触发问卷拒收规则")
     return unconditional_target, unconditional_terminates
 
 

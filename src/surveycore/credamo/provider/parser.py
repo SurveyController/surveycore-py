@@ -3,10 +3,17 @@ from __future__ import annotations
 import ast
 import re
 from typing import Any, Dict, List, Mapping, Optional, Tuple
+from urllib.parse import urlsplit
+
+from selectolax.lexbor import LexborHTMLParser
 
 from surveycore.app.config import DEFAULT_USER_AGENT
 from surveycore.providers.common import SURVEY_PROVIDER_CREDAMO
-from surveycore.providers.contracts import LOGIC_PARSE_STATUS_NONE
+from surveycore.providers.contracts import (
+    LOGIC_PARSE_STATUS_COMPLETE,
+    LOGIC_PARSE_STATUS_INCOMPLETE,
+    LOGIC_PARSE_STATUS_NONE,
+)
 
 from .http_runtime import (
     _as_mapping_list,
@@ -14,6 +21,7 @@ from .http_runtime import (
     _fetch_detail,
     _iter_raw_questions,
     _noauth_short_url,
+    _numbered_raw_questions,
     _origin_from_url,
     _raw_option_count,
     _raw_provider_type,
@@ -333,7 +341,6 @@ def _resolve_matrix_option_texts(raw: Dict[str, Any], option_texts: List[str]) -
     if question_kind != "matrix" and provider_type != "matrix":
         return option_texts
     matrix_column_texts = [_normalize_text(text) for text in raw.get("matrix_column_texts") or []]
-    matrix_column_texts = [text for text in matrix_column_texts if text]
     if matrix_column_texts:
         return matrix_column_texts
     return option_texts
@@ -352,11 +359,10 @@ def _normalize_question(raw: Dict[str, Any], fallback_num: int) -> Dict[str, Any
         title = f"Q{question_num}"
 
     option_texts = [_normalize_text(text) for text in raw.get("option_texts") or []]
-    option_texts = _resolve_matrix_option_texts(raw, [text for text in option_texts if text])
+    option_texts = _resolve_matrix_option_texts(raw, option_texts)
     text_inputs = max(0, int(raw.get("text_inputs") or 0))
     question_kind = str(raw.get("question_kind") or "").strip().lower()
     row_texts = [_normalize_text(text) for text in raw.get("row_texts") or []]
-    row_texts = [text for text in row_texts if text]
     type_code = _infer_type_code({**raw, "options": len(option_texts), "text_inputs": text_inputs})
     is_description = not (
         option_texts
@@ -389,7 +395,7 @@ def _normalize_question(raw: Dict[str, Any], fallback_num: int) -> Dict[str, Any
     normalized: Dict[str, Any] = {
         "num": question_num,
         "title": title or raw_title or f"Q{question_num}",
-        "description": "",
+        "description": _normalize_text(raw.get("tip_text")),
         "type_code": type_code,
         "options": len(option_texts),
         "rows": max(1, len(row_texts)),
@@ -446,11 +452,29 @@ def _first_text(raw: Mapping[str, Any], *keys: str) -> str:
 
 
 def _item_texts(items: list[Mapping[str, Any]], *keys: str) -> list[str]:
-    result: list[str] = []
-    for item in items:
-        text = _first_text(item, *keys)
-        if text:
-            result.append(text)
+    return [_first_text(item, *keys) for item in items]
+
+
+def _question_media(
+    title: str, choices: list[Mapping[str, Any]], answers: list[Mapping[str, Any]], *, matrix: bool,
+) -> list[Dict[str, Any]]:
+    fragments = [("title", None, title)]
+    fragments.extend(("row" if matrix else "option", index, str(item.get("display") or "")) for index, item in enumerate(choices))
+    if matrix:
+        fragments.extend(("option", index, str(item.get("display") or "")) for index, item in enumerate(answers))
+    result: list[Dict[str, Any]] = []
+    for scope, index, fragment in fragments:
+        if "<img" not in fragment.lower():
+            continue
+        for image in LexborHTMLParser(fragment).css("img[src]"):
+            url = str(image.attributes.get("src") or "").strip()
+            if url.startswith("//"):
+                url = f"https:{url}"
+            if url.startswith(("http://", "https://")) and urlsplit(url).netloc:
+                result.append({
+                    "kind": "image", "scope": scope, "index": index, "source_url": url,
+                    "label": str(image.attributes.get("alt") or ""),
+                })
     return result
 
 
@@ -474,7 +498,11 @@ def _payload_contains_choice_fill(value: Any, *, depth: int = 0) -> bool:
 def _fillable_choice_indices(choices: list[Mapping[str, Any]]) -> list[int]:
     fillable: list[int] = []
     for index, choice in enumerate(choices):
-        if _payload_contains_choice_fill(choice):
+        extension = choice.get("extend")
+        if isinstance(extension, Mapping) and "isTextEntry" in extension:
+            if extension["isTextEntry"] is True:
+                fillable.append(index)
+        elif _payload_contains_choice_fill(choice):
             fillable.append(index)
     return fillable
 
@@ -483,8 +511,10 @@ def _raw_to_normalized_input(raw_question: Mapping[str, Any], *, fallback_num: i
     provider_type = _raw_provider_type(raw_question)
     question_num = _raw_question_num(raw_question, fallback_num)
     qst_no = _first_text(raw_question, "qstNo", "questionNo", "qstNum", "sortNo") or f"Q{question_num}"
+    title_html = str(raw_question.get("questionText") or "")
     title_text = _first_text(
         raw_question,
+        "questionText",
         "qstTitle",
         "qstName",
         "questionTitle",
@@ -500,18 +530,21 @@ def _raw_to_normalized_input(raw_question: Mapping[str, Any], *, fallback_num: i
     question_type = _raw_question_type(raw_question)
     option_texts = _item_texts(answers if question_type == 4 else choices, "display", "answerContent", "choiceContent", "choiceTitle", "answerTitle", "content", "text", "title", "name")
     row_texts = _item_texts(choices if question_type == 4 else [], "display", "choiceContent", "choiceTitle", "content", "text", "title", "name")
-    if not option_texts:
+    if not option_texts and question_type != 1:
         option_texts = [f"选项 {index + 1}" for index in range(_raw_option_count(raw_question))]
+    option_texts = [text or f"选项 {index}" for index, text in enumerate(option_texts, 1)]
     if question_type == 4 and not row_texts:
         row_texts = [f"第 {index + 1} 行" for index in range(_raw_row_count(raw_question))]
+    row_texts = [text or f"第 {index} 行" for index, text in enumerate(row_texts, 1)]
     text_inputs = 1 if question_type == 1 else 0
     question_id = _first_text(raw_question, "questionId", "qstId", "id") or str(question_num)
+    setting = raw_question.get("setting")
     return {
         "question_num": qst_no,
         "title": full_title,
         "title_full_text": full_title,
         "title_text": title_text,
-        "tip_text": _first_text(raw_question, "tip", "tips", "remark", "description"),
+        "tip_text": _first_text(raw_question, "qstTip", "tip", "tips", "remark", "description"),
         "question_kind": provider_type,
         "provider_type": provider_type,
         "option_texts": option_texts,
@@ -519,14 +552,18 @@ def _raw_to_normalized_input(raw_question: Mapping[str, Any], *, fallback_num: i
         "matrix_column_texts": option_texts if question_type == 4 else [],
         "row_texts": row_texts,
         "text_inputs": text_inputs,
+        "question_media": _question_media(title_html, choices, answers, matrix=question_type == 4),
         "page": raw_question.get("page") or raw_question.get("pageNo") or 1,
         "question_id": question_id,
-        "required": bool(raw_question.get("required") or raw_question.get("mustAnswer")),
+        "required": bool(
+            raw_question.get("required") or raw_question.get("mustAnswer")
+            or (isinstance(setting, Mapping) and setting.get("isForceResponse"))
+        ),
     }
 
 
 def _survey_title(detail_data: Mapping[str, Any]) -> str:
-    title = _first_text(detail_data, "surveyTitle", "title", "name", "projectName")
+    title = _first_text(detail_data, "surveyName", "surveyTitle", "title", "name", "projectName")
     if title:
         return title
     survey = detail_data.get("survey")
@@ -537,6 +574,114 @@ def _survey_title(detail_data: Mapping[str, Any]) -> str:
     return "Credamo 见数问卷"
 
 
+def _choice_locator_index(raw_question: Mapping[str, Any], locator: Any) -> int | None:
+    if not isinstance(locator, str) or not locator:
+        return None
+    return next(
+        (index for index, option in enumerate(_as_mapping_list(raw_question.get("choices")))
+         if str(option.get("choiceNo")) == locator),
+        None,
+    )
+
+
+def _credamo_jump_rule(
+    raw: Mapping[str, Any], rule: Mapping[str, Any], target_by_id: Mapping[str, int], end: int,
+) -> dict[str, Any] | None:
+    if rule.get("locator") or rule.get("skipEndUrl"):
+        return None
+    destination = str(rule.get("skipToDestination") or "")
+    terminates = destination in {"ENDOFSURVEY", "ENDOFERROR"}
+    target = end if terminates else target_by_id.get(destination)
+    if target is None:
+        return None
+    jump: dict[str, Any] = {"jumpto": target, "terminates_survey": terminates}
+    if destination == "ENDOFERROR":
+        jump["rejects_survey"] = True
+    question_type = _raw_question_type(raw)
+    operator = rule.get("condition")
+    if (question_type == 2 and operator in (1, 2)) or (
+        question_type == 11 and raw.get("appType") not in (None, 0) and operator in (5, 6)
+    ):
+        index = _choice_locator_index(raw, rule.get("choiceLocator"))
+        if index is None:
+            return None
+        jump.update(option_index=index, condition_mode="selected" if operator in (1, 5) else "not_selected")
+    elif question_type == 2 and operator == 3:
+        jump["option_index"] = -1
+    elif question_type == 1 and operator in (5, 6) and isinstance(rule.get("inputValue"), str):
+        jump.update(
+            option_index=-1, condition_mode="text_equals" if operator == 5 else "text_not_equals",
+            condition_value=rule["inputValue"],
+        )
+    else:
+        return None
+    return jump
+
+
+def _attach_credamo_logic(
+    questions: list[Dict[str, Any]], raw_by_num: Mapping[int, Mapping[str, Any]],
+) -> None:
+    by_id = {question["provider_question_id"]: question for question in questions}
+    if len(by_id) != len(questions):
+        raise CredamoParseError("见数详情返回了重复的题目 ID")
+    target_by_id = {question_id: int(question["num"]) for question_id, question in by_id.items()}
+    end = max(raw_by_num) + 1
+    incomplete: set[int] = set()
+    for question in questions:
+        num = int(question["num"])
+        raw = raw_by_num[num]
+        if jumps := raw.get("skipLogic"):
+            question["has_jump"] = True
+            if not isinstance(jumps, list):
+                incomplete.add(num)
+            else:
+                for item in jumps:
+                    jump = (
+                        _credamo_jump_rule(raw, item, target_by_id, end)
+                        if isinstance(item, Mapping) and item.get("questionId") in (None, raw.get("questionId"))
+                        else None
+                    )
+                    if jump is None:
+                        incomplete.add(num)
+                    else:
+                        question["jump_rules"].append(jump)
+        if displays := raw.get("displayLogic"):
+            question["has_display_condition"] = True
+            condition = displays[0] if isinstance(displays, list) and len(displays) == 1 else None
+            if not isinstance(condition, Mapping):
+                incomplete.add(num)
+                continue
+            source = by_id.get(str(condition.get("sourceQuestionId") or ""))
+            if source is None:
+                incomplete.add(num)
+                continue
+            source_num = int(source["num"])
+            source_raw = raw_by_num[source_num]
+            option = _choice_locator_index(source_raw, condition.get("choiceLocator"))
+            operator = condition.get("operator")
+            if (
+                _raw_question_type(source_raw) != 2 or option is None or operator not in (1, 2)
+                or condition.get("logicType") != 1 or condition.get("questionIsInLoop")
+                or condition.get("leftOperand") or condition.get("rightOperand")
+            ):
+                incomplete.add(num)
+                continue
+            fields = {
+                "condition_mode": "selected" if operator == 1 else "not_selected",
+                "condition_option_indices": [option],
+            }
+            if source_num > num:
+                fields["evaluate_in_order"] = True
+            question["display_conditions"].append({"condition_question_num": source_num, **fields})
+            source["has_dependent_display_logic"] = True
+            source["controls_display_targets"].append({"target_question_num": num, **fields})
+    for question in questions:
+        if question["num"] in incomplete:
+            question["logic_parse_status"] = LOGIC_PARSE_STATUS_INCOMPLETE
+        elif question["has_jump"] or question["has_display_condition"] or question["has_dependent_display_logic"]:
+            question["logic_parse_status"] = LOGIC_PARSE_STATUS_COMPLETE
+
+
 async def parse_credamo_survey(url: str) -> Tuple[List[Dict[str, Any]], str]:
     origin = _origin_from_url(url)
     short_url = _noauth_short_url(_short_url_from_url(url))
@@ -544,13 +689,22 @@ async def parse_credamo_survey(url: str) -> Tuple[List[Dict[str, Any]], str]:
     async with _CredamoHttpSession() as session:
         detail_data = await _fetch_detail(session, origin=origin, short_url=short_url, headers=headers)
 
+    raw_by_num = _numbered_raw_questions(_iter_raw_questions(detail_data))
     questions: List[Dict[str, Any]] = []
-    for index, raw_question in enumerate(_iter_raw_questions(detail_data), start=1):
-        normalized = _normalize_question(_raw_to_normalized_input(raw_question, fallback_num=index), fallback_num=index)
-        if _is_answerable_question(normalized):
-            questions.append(normalized)
+    for num, raw_question in raw_by_num.items():
+        normalized = _normalize_question(_raw_to_normalized_input(raw_question, fallback_num=num), fallback_num=num)
+        normalized["display_num"] = normalized["num"]
+        normalized["num"] = num
+        raw_type = _raw_question_type(raw_question)
+        if raw_type not in {1, 2, 4, 6, 11}:
+            normalized.update(
+                type_code="0", is_description=False, unsupported=True,
+                unsupported_reason=f"暂不支持见数题型：{raw_type}",
+            )
+        questions.append(normalized)
     if not questions:
         raise CredamoParseError("见数详情接口未返回可解析题目，请确认链接为免登录问卷且已开放")
+    _attach_credamo_logic(questions, raw_by_num)
     return questions, _survey_title(detail_data)
 
 

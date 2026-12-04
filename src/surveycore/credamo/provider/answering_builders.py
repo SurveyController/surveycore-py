@@ -11,6 +11,7 @@ from surveycore.core.questions.utils import (
 )
 from surveycore.providers.answering import AnswerAction
 from surveycore.providers.answering.option_fill import resolve_static_option_fill_text
+from surveycore.providers.answering.selection import valid_forced_choice_index
 
 
 def build_answer_action(
@@ -29,7 +30,9 @@ def build_answer_action(
         if raw_option_count <= 0:
             return None
         option_count = max(1, raw_option_count)
-        selected_index = _resolve_plan_choice(psycho_plan, question_num, option_count)
+        selected_index = valid_forced_choice_index(getattr(question_meta, "forced_option_index", None), option_count)
+        if selected_index is None:
+            selected_index = _resolve_plan_choice(psycho_plan, question_num, option_count)
         if selected_index is None:
             weights = config.single_prob[config_index] if config_index < len(config.single_prob) else -1
             selected_index = weighted_index(normalize_droplist_probs(weights, option_count))
@@ -69,7 +72,9 @@ def build_answer_action(
         if raw_option_count <= 0:
             return None
         option_count = max(1, raw_option_count)
-        selected_index = _resolve_plan_choice(psycho_plan, question_num, option_count)
+        selected_index = valid_forced_choice_index(getattr(question_meta, "forced_option_index", None), option_count)
+        if selected_index is None:
+            selected_index = _resolve_plan_choice(psycho_plan, question_num, option_count)
         if selected_index is None:
             weights = config.droplist_prob[config_index] if config_index < len(config.droplist_prob) else -1
             selected_index = weighted_index(normalize_droplist_probs(weights, option_count))
@@ -88,7 +93,9 @@ def build_answer_action(
         if raw_option_count <= 0:
             return None
         option_count = max(2, raw_option_count)
-        selected_index = _resolve_plan_choice(psycho_plan, question_num, option_count)
+        selected_index = valid_forced_choice_index(getattr(question_meta, "forced_option_index", None), option_count)
+        if selected_index is None:
+            selected_index = _resolve_plan_choice(psycho_plan, question_num, option_count)
         if selected_index is None:
             weights = config.scale_prob[config_index] if config_index < len(config.scale_prob) else -1
             selected_index = weighted_index(normalize_droplist_probs(weights, option_count))
