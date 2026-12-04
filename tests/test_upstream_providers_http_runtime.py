@@ -2136,8 +2136,14 @@ def test_wjx_submit_rejected_detects_submission_verification() -> None:
 
     assert wjx_http.is_wjx_submission_verification_response("7〒需要安全校验，请重新提交！")
     assert wjx_http.is_wjx_submission_verification_response("22〒请输入验证码")
+    assert wjx_http.is_wjx_submission_verification_response("22")
+    assert wjx_http.is_wjx_submission_verification_response("22〒")
+    assert wjx_http.is_wjx_submission_verification_response("7〒不同语言的提示")
     assert not wjx_http.is_wjx_submission_verification_response("请先完成智能验证")
     assert not wjx_http.is_wjx_submission_verification_response("请先完成验证码校验后重新提交")
+    assert not wjx_http.is_wjx_submission_verification_response("9〒22〒请输入验证码")
+    assert not wjx_http.is_wjx_submission_verification_response("122〒请输入验证码")
+    assert not wjx_http.is_wjx_submission_verification_response("<html>需要安全校验，请重新提交</html>")
 
     with pytest.raises(SubmissionVerificationRequiredError, match="启用随机 IP"):
         wjx_http._raise_submit_rejected(config, "7〒需要安全校验，请重新提交！")

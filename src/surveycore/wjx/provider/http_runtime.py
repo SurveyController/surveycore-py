@@ -37,11 +37,7 @@ from surveycore.wjx.provider.regexes import WJX_SCENE_ID_PATTERNS
 
 WJX_SUBMISSION_VERIFICATION_MESSAGE = "问卷星触发智能验证，当前链路已停止。请启用随机 IP 后再提交。"
 WJX_PROXY_SUBMISSION_VERIFICATION_MESSAGE = "问卷星触发智能验证，当前随机 IP 已被风控，正在更换随机 IP 重试。"
-_WJX_SUBMISSION_VERIFICATION_TEXT = "需要安全校验，请重新提交"
-_WJX_SUBMISSION_VERIFICATION_MARKERS = (
-    _WJX_SUBMISSION_VERIFICATION_TEXT,
-    "请输入验证码",
-)
+_WJX_SUBMISSION_VERIFICATION_CODES = {"7", "22"}
 _WJX_PAGE_LOAD_TIMEOUT_SECONDS = 20
 _WJX_SUBMIT_TIMEOUT_SECONDS = 30
 _WJX_TIMEZONE = timezone(timedelta(hours=8))
@@ -303,10 +299,8 @@ def _question_error_label(config: ExecutionConfig, question_num: int) -> str:
 
 
 def is_wjx_submission_verification_response(response_text: str) -> bool:
-    text = str(response_text or "").strip()
-    if not text:
-        return False
-    return any(marker in text for marker in _WJX_SUBMISSION_VERIFICATION_MARKERS)
+    code, _, _ = str(response_text or "").strip().partition("〒")
+    return code in _WJX_SUBMISSION_VERIFICATION_CODES
 
 
 def classify_wjx_submit_response(response_text: str) -> str:
