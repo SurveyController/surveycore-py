@@ -345,6 +345,44 @@ async def test_submit_normalizes_url_before_provider_http_runtime(monkeypatch) -
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("allow_weixin", "config_ratios", "expected_wechat"),
+    [
+        (True, {"wechat": 10, "mobile": 45, "pc": 45}, 100),
+        (False, {"wechat": 10, "mobile": 45, "pc": 45}, 10),
+        (None, {"wechat": 10, "mobile": 45, "pc": 45}, 10),
+    ],
+)
+async def test_submit_forces_weixin_ua_ratio_for_weixin_only_survey(
+    monkeypatch, allow_weixin: bool | None, config_ratios: dict, expected_wechat: int
+) -> None:
+    captured: list[Any] = []
+
+    async def fake_fill(execution, *_args, **_kwargs):
+        captured.append(execution)
+        return True
+
+    url = "https://www.wjx.cn/vj/demo.aspx"
+    survey = SurveyDefinition(
+        provider="wjx",
+        title="测试",
+        url=url,
+        questions=(),
+        allow_weixin=allow_weixin,
+    )
+    config = RunConfig(url=url, provider="wjx", user_agent_ratios=config_ratios)
+    monkeypatch.setattr(client_module, "fill_survey_http", fake_fill)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _request: httpx.Response(200))) as http_client:
+        await SurveyClient(http_client).submit(SubmissionRequest(config=config, survey=survey))
+
+    ratios = captured[0].user_agent_ratios
+    assert ratios["wechat"] == expected_wechat
+    if allow_weixin is True:
+        assert ratios["mobile"] == 0
+        assert ratios["pc"] == 0
+
+
+@pytest.mark.asyncio
 async def test_run_parses_once_submits_each_attempt_and_applies_interval(monkeypatch) -> None:
     survey = SurveyDefinition(
         provider="wjx",

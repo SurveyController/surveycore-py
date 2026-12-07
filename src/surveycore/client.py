@@ -139,6 +139,12 @@ class SurveyClient:
         }) for item in config.questions]
         if not entries and legacy_questions:
             entries = list(build_default_question_entries(legacy_questions, survey_url=normalized_url, existing_entries=[]))
+        weixin_only = bool(survey and survey.allow_weixin)
+        effective_ua_ratios = (
+            {"wechat": 100, "mobile": 0, "pc": 0}
+            if weixin_only
+            else dict(config.user_agent_ratios)
+        )
         execution = ExecutionConfig(
             url=normalized_url,
             survey_provider=provider,
@@ -147,7 +153,7 @@ class SurveyClient:
             answer_duration_range_seconds=(config.answer_duration[0], config.answer_duration[1]),
             submit_interval_range_seconds=(config.submit_interval[0], config.submit_interval[1]),
             random_user_agent_enabled=bool(config.random_user_agent),
-            user_agent_ratios=dict(config.user_agent_ratios),
+            user_agent_ratios=effective_ua_ratios,
             answer_rules=list(config.answer_rules),
             psycho_target_alpha=float(config.target_alpha),
             stop_on_fail_enabled=False,
