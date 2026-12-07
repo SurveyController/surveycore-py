@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 
 class SurveyProviderStatusError(RuntimeError):
     pass
@@ -18,7 +20,9 @@ class SurveyEnterpriseUnavailableError(SurveyProviderStatusError):
 
 
 class SurveyNotOpenError(SurveyProviderStatusError):
-    pass
+    def __init__(self, *args: object, opens_at: datetime | None = None) -> None:
+        super().__init__(*args)
+        self.opens_at = opens_at
 
 
 class SubmissionVerificationRequiredError(RuntimeError):

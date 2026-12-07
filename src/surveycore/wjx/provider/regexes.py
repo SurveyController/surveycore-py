@@ -27,37 +27,6 @@ WJX_QUESTION_PREFIX_RE = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 
-WJX_PAUSED_SURVEY_RE = re.compile(
-    r"""
-    此问卷
-    [（(]
-    \s*(?P<survey_id>\d+)\s*
-    [）)]
-    已暂停
-    """,
-    re.VERBOSE,
-)
-
-WJX_NOT_OPEN_TIME_RE = re.compile(
-    r"""
-    此问卷将于\s*
-    (?P<year>\d{4})\s*(?:-|/|年)\s*
-    (?P<month>\d{1,2})\s*(?:-|/|月)\s*
-    (?P<day>\d{1,2})\s*(?:日)?
-    \s*
-    (?P<hour>\d{1,2})
-    \s*(?::|时)\s*
-    (?P<minute>\d{1,2})
-    (?:
-        \s*(?::|分)\s*
-        (?P<second>\d{1,2})
-        \s*秒?
-    )?
-    \s*开放
-    """,
-    re.VERBOSE,
-)
-
 WJX_JUMP_TARGET_RE = re.compile(
     r"""
     ^
@@ -155,8 +124,6 @@ __all__ = [
     "WJX_FORCE_SELECT_SENTENCE_SPLIT_RE",
     "WJX_JUMP_TARGET_RE",
     "WJX_MODLEN_CLASS_RE",
-    "WJX_NOT_OPEN_TIME_RE",
-    "WJX_PAUSED_SURVEY_RE",
     "WJX_QUESTION_PREFIX_RE",
     "WJX_RELATION_CHUNK_RE",
     "WJX_SCENE_ID_PATTERNS",

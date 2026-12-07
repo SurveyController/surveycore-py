@@ -21,11 +21,8 @@ from surveycore.providers.contracts import SurveyQuestionMeta
 from surveycore.providers.errors import (
     SubmissionVerificationRequiredError,
     SubmitProxyUnavailableError,
-    SurveyEnterpriseUnavailableError,
-    SurveyNotOpenError,
-    SurveyPausedError,
+    SurveyProviderStatusError,
     SurveyProviderUnavailableAtRuntimeError,
-    SurveyStoppedError,
 )
 from surveycore.providers.http_logic import HttpLogicPlan, plan_submission_actions
 from surveycore.providers.http_progress import update_http_submit_step
@@ -353,12 +350,7 @@ async def _load_wjx_page(url: str, *, headers: dict[str, str], proxies: Any) -> 
     response.raise_for_status()
     try:
         _raise_wjx_page_state_errors(response.text)
-    except (
-        SurveyPausedError,
-        SurveyStoppedError,
-        SurveyEnterpriseUnavailableError,
-        SurveyNotOpenError,
-    ) as exc:
+    except SurveyProviderStatusError as exc:
         raise SurveyProviderUnavailableAtRuntimeError(str(exc)) from exc
     return str(response.text or "")
 

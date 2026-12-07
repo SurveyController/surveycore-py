@@ -31,6 +31,7 @@ from .providers.common import (
     normalize_survey_parse_url,
 )
 from .providers.contracts import SurveyQuestionMeta
+from .providers.errors import SurveyProviderStatusError
 from .providers.registry import fill_survey_http, parse_survey
 from .runtime import completed_results
 from .transport import require_async_client
@@ -115,11 +116,10 @@ class SurveyClient:
                 definition = await parse_survey(normalized)
         except (UnsupportedSurveyError, SurveyUnavailableError):
             raise
+        except SurveyProviderStatusError as exc:
+            raise SurveyUnavailableError(str(exc)) from exc
         except Exception as exc:
-            message = str(exc) or "问卷解析失败"
-            if any(marker in message for marker in ("未开放", "已停止", "已暂停", "到期")):
-                raise SurveyUnavailableError(message) from exc
-            raise SurveyParseError(message) from exc
+            raise SurveyParseError(str(exc) or "问卷解析失败") from exc
         questions = tuple(_question_from_meta(item) for item in definition.questions)
         return SurveyDefinition(
             provider=definition.provider,

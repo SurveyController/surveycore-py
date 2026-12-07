@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
@@ -18,186 +19,68 @@ class _FakeHttpResponse:
 
 
 class TestWjxParser:
-    def test_is_paused_survey_page_accepts_pause_copy(self) -> None:
-        html = "<html><body>此问卷（123）已暂停，不能填写</body></html>"
-        assert wjx_parser.is_paused_survey_page(html)
-
-    def test_is_paused_survey_page_accepts_fullwidth_digits_and_parentheses(self) -> None:
-        html = "<html><body>此问卷（１２３）已暂停，请稍后再来</body></html>"
-        assert wjx_parser.is_paused_survey_page(html)
-
-    def test_is_stopped_survey_page_accepts_work_error_copy(self) -> None:
+    def test_status_helpers_ignore_page_copy_and_decoration(self) -> None:
         html = """
-        <html>
-          <body>
-            <div id="divWorkError">
-              <div><div><p>此问卷处于停止状态，无法作答！</p></div></div>
-            </div>
-          </body>
-        </html>
+        <p>问卷已暂停</p>
+        <div id="divTip">此问卷处于停止状态，无法作答！</div>
+        <div>问卷发布者企业标准版已到期，暂时不能填写</div>
+        <div>此问卷将于 2026-12-09 22:52 开放</div>
+        <div id="divstarttime">开放时间</div>
+        <script type="text/plain">var isRunning=0;</script>
         """
-        assert wjx_parser.is_stopped_survey_page(html)
-
-    def test_is_stopped_survey_page_skips_question_content_with_same_copy(self) -> None:
-        html = """
-        <html>
-          <body>
-            <div id="divQuestion">
-              <fieldset><div topic="1" type="1">为什么此问卷处于停止状态，无法作答？</div></fieldset>
-            </div>
-          </body>
-        </html>
-        """
+        assert not wjx_parser.is_paused_survey_page(html)
         assert not wjx_parser.is_stopped_survey_page(html)
-
-    def test_is_stopped_survey_page_accepts_div_tip_even_with_questions(self) -> None:
-        html = """
-        <html>
-          <body>
-            <div id="divTip">此问卷处于停止状态，无法作答！</div>
-            <div id="divQuestion">
-              <fieldset><div topic="1" type="3">题目 1</div></fieldset>
-            </div>
-          </body>
-        </html>
-        """
-        assert wjx_parser.is_stopped_survey_page(html)
-
-    def test_is_enterprise_unavailable_survey_page_accepts_banner_with_questions(self) -> None:
-        html = """
-        <html>
-          <body>
-            <div class="banner">问卷发布者还未购买企业标准版或企业标准版已到期，此问卷暂时不能被填写！</div>
-            <div id="divQuestion">
-              <fieldset><div topic="1" type="3">题目 1</div></fieldset>
-            </div>
-          </body>
-        </html>
-        """
-        assert wjx_parser.is_enterprise_unavailable_survey_page(html)
-
-    def test_is_enterprise_unavailable_survey_page_skips_plain_question_copy(self) -> None:
-        html = """
-        <html>
-          <body>
-            <div id="divQuestion">
-              <fieldset><div topic="1" type="1">你是否购买企业标准版？</div></fieldset>
-            </div>
-          </body>
-        </html>
-        """
         assert not wjx_parser.is_enterprise_unavailable_survey_page(html)
-
-    def test_build_not_open_survey_message_returns_time_when_gate_page_detected(self) -> None:
-        html = """
-        <html>
-          <body>
-            此问卷将于 2026-05-06 09:30 开放
-            请到时再进入此页面进行填写
-          </body>
-        </html>
-        """
-        assert (
-            wjx_parser.build_not_open_survey_message(html)
-            == "该问卷暂未开放，无法解析，开放时间：2026-05-06 09:30"
-        )
-
-    def test_build_not_open_survey_message_supports_chinese_date_and_seconds(self) -> None:
-        html = """
-        <html>
-          <body>
-            此问卷将于　2026年5月6日 9:30:45 开放
-            请到时再进入此页面进行填写
-          </body>
-        </html>
-        """
-        assert (
-            wjx_parser.build_not_open_survey_message(html)
-            == "该问卷暂未开放，无法解析，开放时间：2026-05-06 09:30:45"
-        )
-
-    def test_build_not_open_survey_message_skips_open_question_container(self) -> None:
-        html = """
-        <html>
-          <body>
-            <div id="divQuestion">
-              <fieldset>
-                <div topic="1" type="3">题目 1</div>
-              </fieldset>
-            </div>
-            此问卷将于 2026-05-06 09:30 开放
-          </body>
-        </html>
-        """
         assert wjx_parser.build_not_open_survey_message(html) is None
 
     @pytest.mark.asyncio
-    async def test_parse_wjx_survey_raises_paused_error_from_http_html(self, patch_attrs) -> None:
+    async def test_parse_wjx_survey_raises_stopped_error_from_running_flag(self, patch_attrs) -> None:
+        html = "<html><script>var isRunning=0;</script></html>"
+        aget = AsyncMock(return_value=_FakeHttpResponse(html))
         patch_attrs(
-            (
-                wjx_parser.http_client,
-                "aget",
-                AsyncMock(
-                    return_value=_FakeHttpResponse("<html><body>问卷已暂停，不能填写</body></html>")
-                ),
-            ),
-        )
-
-        with pytest.raises(wjx_parser.SurveyPausedError, match="问卷已暂停"):
-            await wjx_parser.parse_wjx_survey("https://www.wjx.cn/vm/demo.aspx")
-
-    @pytest.mark.asyncio
-    async def test_parse_wjx_survey_raises_stopped_error_from_http_html(self, patch_attrs) -> None:
-        html = (
-            "<html><body><div id='divWorkError'>此问卷处于停止状态，无法作答！</div></body></html>"
-        )
-        patch_attrs(
-            (wjx_parser.http_client, "aget", AsyncMock(return_value=_FakeHttpResponse(html))),
+            (wjx_parser.http_client, "aget", aget),
+            (wjx_parser.asyncio, "sleep", AsyncMock()),
         )
 
         with pytest.raises(wjx_parser.SurveyStoppedError, match="问卷已停止"):
             await wjx_parser.parse_wjx_survey("https://www.wjx.cn/vm/demo.aspx")
+        aget.assert_awaited_once()
 
     @pytest.mark.asyncio
-    async def test_parse_wjx_survey_raises_enterprise_unavailable_from_http_html(
-        self, patch_attrs
-    ) -> None:
-        html = """
-        <html><body>
-          <div>问卷发布者还未购买企业标准版或企业标准版已到期，此问卷暂时不能被填写！</div>
-          <div id="divQuestion"><fieldset><div topic="1" type="3">Q1</div></fieldset></div>
-        </body></html>
-        """
-        patch_attrs(
-            (wjx_parser.http_client, "aget", AsyncMock(return_value=_FakeHttpResponse(html))),
-        )
-
-        with pytest.raises(wjx_parser.SurveyEnterpriseUnavailableError, match="企业标准版"):
-            await wjx_parser.parse_wjx_survey("https://www.wjx.cn/vm/demo.aspx")
-
-    @pytest.mark.asyncio
-    async def test_parse_wjx_survey_raises_not_open_error_from_http_html(self, patch_attrs) -> None:
+    @pytest.mark.parametrize(
+        ("server_time", "remaining"),
+        [("2026-12-07 22:53:06", 172733), ("2026-12-07 22:54:03", 172676)],
+    )
+    async def test_parse_wjx_survey_computes_opening_time(self, patch_attrs, server_time, remaining):
         html = (
-            "<html><body>此问卷将于 2026-05-06 09:30 开放，请到时再进入此页面进行填写</body></html>"
+            f'<script>var nowTime = "{server_time}";</script>'
+            f'<div id="divstarttime" left="{remaining}"></div>'
+            '<script type="text/javascript">var isRunning=1;</script>'
         )
-        patch_attrs(
-            (wjx_parser.http_client, "aget", AsyncMock(return_value=_FakeHttpResponse(html))),
-        )
+        aget = AsyncMock(return_value=_FakeHttpResponse(html))
+        patch_attrs((wjx_parser.http_client, "aget", aget))
 
-        with pytest.raises(wjx_parser.SurveyNotOpenError, match="开放时间：2026-05-06 09:30"):
+        with pytest.raises(wjx_parser.SurveyNotOpenError, match="2026-12-09 22:51:59") as captured:
             await wjx_parser.parse_wjx_survey("https://www.wjx.cn/vm/demo.aspx")
 
-    @pytest.mark.asyncio
-    async def test_parse_wjx_survey_raises_not_open_error_with_chinese_datetime(
-        self, patch_attrs
-    ) -> None:
-        html = "<html><body>此问卷将于 2026年5月6日 9:30:45 开放，请到时再进入此页面进行填写</body></html>"
-        patch_attrs(
-            (wjx_parser.http_client, "aget", AsyncMock(return_value=_FakeHttpResponse(html))),
-        )
+        aget.assert_awaited_once()
+        expected = datetime(2026, 12, 9, 22, 51, 59, tzinfo=timezone(timedelta(hours=8)))
+        assert captured.value.opens_at == expected
+        assert captured.value.opens_at is not None
+        assert captured.value.opens_at.utcoffset() == timedelta(hours=8)
+        assert wjx_parser.build_not_open_survey_message(html) == str(captured.value)
 
-        with pytest.raises(wjx_parser.SurveyNotOpenError, match="开放时间：2026-05-06 09:30:45"):
-            await wjx_parser.parse_wjx_survey("https://www.wjx.cn/vm/demo.aspx")
+    @pytest.mark.parametrize(
+        ("html", "message"),
+        [
+            ('<div id="divstarttime" left="123"></div>', "缺少服务端 nowTime"),
+            ('<div id="divstarttime" left="unknown"></div>', "非负整秒数"),
+            ('<script>var isRunning=0;</script><script>var isRunning=1;</script>', "isRunning 值冲突"),
+        ],
+    )
+    def test_status_fields_surface_malformed_response(self, html, message):
+        with pytest.raises(ValueError, match=message):
+            wjx_parser.build_not_open_survey_message(html)
 
     @pytest.mark.asyncio
     async def test_parse_wjx_survey_returns_http_parse_result(self, patch_attrs) -> None:

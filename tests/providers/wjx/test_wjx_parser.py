@@ -1,6 +1,6 @@
 import pytest
 
-from surveycore.providers.errors import SurveyPausedError, SurveyStoppedError
+from surveycore.providers.errors import SurveyStoppedError
 from surveycore.wjx.provider.html_parser import parse_survey_questions_from_html
 from surveycore.wjx.provider.parser import _parse_wjx_html
 
@@ -31,13 +31,7 @@ def test_wjx_fixture_parses_supported_and_unknown_questions() -> None:
     assert len(parsed_questions) == 2
 
 
-@pytest.mark.parametrize(
-    "html",
-    [
-        "<html><body>问卷已暂停，不能填写</body></html>",
-        "<html><body><div id='divWorkError'>此问卷处于停止状态，无法作答</div></body></html>",
-    ],
-)
-def test_wjx_page_state_is_rejected(html: str) -> None:
-    with pytest.raises((SurveyPausedError, SurveyStoppedError)):
+def test_wjx_page_state_is_rejected() -> None:
+    html = "<html><script>var isRunning=0;</script></html>"
+    with pytest.raises(SurveyStoppedError):
         _parse_wjx_html(html)

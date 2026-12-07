@@ -2187,11 +2187,11 @@ def test_wjx_submit_response_classifier_keeps_verification_strict() -> None:
 @pytest.mark.asyncio
 async def test_wjx_http_runtime_converts_status_page_to_runtime_stop(monkeypatch) -> None:
     async def fake_get(*_args, **_kwargs):
-        return _FakeResponse(text="<html><body>此问卷（123）已暂停，不能填写</body></html>")
+        return _FakeResponse(text="<html><script>var isRunning=0;</script></html>")
 
     monkeypatch.setattr(wjx_http.http_client, "aget", fake_get)
 
-    with pytest.raises(SurveyProviderUnavailableAtRuntimeError, match="问卷已暂停"):
+    with pytest.raises(SurveyProviderUnavailableAtRuntimeError, match="问卷已停止"):
         await wjx_http._load_wjx_page(
             "https://www.wjx.cn/vm/demo.aspx",
             headers={},

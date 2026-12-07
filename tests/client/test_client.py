@@ -21,6 +21,7 @@ from surveycore import (
 from surveycore.core.task import ExecutionState
 from surveycore.providers import http_progress
 from surveycore.providers.common import detect_survey_provider, normalize_survey_parse_url
+from surveycore.providers.errors import SurveyNotOpenError, SurveyStoppedError
 
 
 def test_url_detection_and_normalization() -> None:
@@ -196,20 +197,37 @@ async def test_wjx_name_question_default_uses_name_text() -> None:
 @pytest.mark.asyncio
 async def test_parse_classifies_provider_errors(monkeypatch) -> None:
     async def unavailable(_url):
-        raise RuntimeError("问卷已停止")
+        raise SurveyStoppedError("停止状态")
 
     async def broken(_url):
-        raise RuntimeError("响应格式损坏")
+        raise RuntimeError("响应格式损坏，原文提到了问卷已停止")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _request: httpx.Response(200))) as http_client:
         client = SurveyClient(http_client)
         monkeypatch.setattr(client_module, "parse_survey", unavailable)
-        with pytest.raises(SurveyUnavailableError, match="已停止"):
+        with pytest.raises(SurveyUnavailableError, match="停止状态"):
             await client.parse("https://www.wjx.cn/vj/error.aspx")
 
         monkeypatch.setattr(client_module, "parse_survey", broken)
         with pytest.raises(SurveyParseError, match="响应格式损坏"):
             await client.parse("https://www.wjx.cn/vj/error.aspx")
+
+
+@pytest.mark.asyncio
+async def test_parse_preserves_wjx_scheduled_opening_time() -> None:
+    html = (
+        '<script>var nowTime = "2026-12-07 22:53:06";</script>'
+        '<div id="divstarttime" left="172733"></div>'
+        '<script>var isRunning=1;</script>'
+    )
+    transport = httpx.MockTransport(lambda _request: httpx.Response(200, text=html))
+    async with httpx.AsyncClient(transport=transport) as http_client:
+        with pytest.raises(SurveyUnavailableError, match="2026-12-09 22:51:59") as caught:
+            await SurveyClient(http_client).parse("https://www.wjx.cn/vm/scheduled.aspx")
+    cause = caught.value.__cause__
+    assert isinstance(cause, SurveyNotOpenError)
+    assert cause.opens_at is not None
+    assert cause.opens_at.isoformat() == "2026-12-09T22:51:59+08:00"
 
 
 def test_resolve_provider_rejects_unknown_and_mismatched_configuration() -> None:
