@@ -1,0 +1,11 @@
+#!/bin/sh
+while read -r local_ref local_oid remote_ref _remote_oid; do
+    case "$local_ref:$remote_ref" in
+        '(delete):'*) continue ;;
+        *:refs/tags/v[0-9]*)
+            uv run --offline --no-project --no-python-downloads --python '>=3.11' \
+                python .githooks/release.py --check "${remote_ref#refs/tags/}" "$local_oid" </dev/null \
+                || exit "$?"
+            ;;
+    esac
+done
