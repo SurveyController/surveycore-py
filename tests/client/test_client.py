@@ -1,4 +1,5 @@
 import re
+from datetime import datetime
 from typing import Any, cast
 from urllib.parse import parse_qs
 
@@ -68,7 +69,7 @@ async def test_parse_tencent_checks_meta_status(status: int) -> None:
         if endpoint == "session":
             data = {}
         elif endpoint == "meta":
-            data = {"status": status, "title": "问卷已停止"}
+            data = {"status": status, "title": "问卷已停止", "started_on": 1796659200}
         else:
             assert endpoint == "questions"
             data = {"code": 0, "questions": [{"id": "q-1", "type": "text", "title": "题目"}]}
@@ -86,6 +87,39 @@ async def test_parse_tencent_checks_meta_status(status: int) -> None:
             survey = await client.parse(url)
             assert len(survey.questions) == 1
             assert requests == ["session", "meta", "questions"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("started_on", "expected"), [
+    (1796659200, "2026-12-08T00:00:00+08:00"),
+    (None, None),
+    (10**20, None),
+])
+async def test_parse_tencent_reports_scheduled_opening(
+    started_on: int | None, expected: str | None,
+) -> None:
+    requests: list[str] = []
+    responses = {
+        "session": {},
+        "meta": {"status": 2, "started_on": started_on, "answer_by_schedule": False},
+        "questions": {"code": 20001, "questions": [], "registration_redirect_url": ""},
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        endpoint = request.url.path.rsplit("/", 1)[-1]
+        requests.append(endpoint)
+        return httpx.Response(200, json={"code": "OK", "status": 1, "data": responses[endpoint]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        with pytest.raises(SurveyUnavailableError) as caught:
+            await SurveyClient(http).parse("https://wj.qq.com/s2/123/hash/")
+
+    cause = caught.value.__cause__
+    assert isinstance(cause, SurveyNotOpenError)
+    assert cause.opens_at == (datetime.fromisoformat(expected) if expected else None)
+    if expected:
+        assert "2026-12-08 00:00:00（北京时间）" in str(caught.value)
+    assert requests == ["session", "meta", "questions"]
 
 
 @pytest.mark.asyncio

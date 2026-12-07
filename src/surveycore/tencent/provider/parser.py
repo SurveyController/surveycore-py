@@ -4,6 +4,7 @@ import json
 import logging
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
@@ -15,7 +16,11 @@ from surveycore.providers.contracts import (
     LOGIC_PARSE_STATUS_INCOMPLETE,
     LOGIC_PARSE_STATUS_UNKNOWN,
 )
-from surveycore.providers.errors import SurveyProviderStatusError, SurveyStoppedError
+from surveycore.providers.errors import (
+    SurveyNotOpenError,
+    SurveyProviderStatusError,
+    SurveyStoppedError,
+)
 from surveycore.tencent.provider.question_types import QQ_QUESTION_TYPES, qq_provider_type
 
 QQ_PROVIDER_TYPE_TO_INTERNAL = {
@@ -30,6 +35,8 @@ _QQ_QUESTION_ID_TOKEN_RE = re.compile(r"\bq-[A-Za-z0-9_-]+\b", re.IGNORECASE)
 _QQ_PAGE_ID_TOKEN_RE = re.compile(r"\bp-[A-Za-z0-9_-]+\b", re.IGNORECASE)
 _QQ_HTTP_LOCALES = ("zhs", "zht", "zh", "en")
 _QQ_SURVEY_STATUS_STOPPED = 3
+_QQ_QUESTIONS_CODE_NOT_OPEN = 20001
+_BEIJING_TIME = timezone(timedelta(hours=8))
 _QQ_LOGIN_PATH_RE = re.compile(r"^/r/login\.html(?:/)?$", re.IGNORECASE)
 _QQ_FILLBLANK_TOKEN_RE = re.compile(r"\{fillblank-[^{}]+\}", re.IGNORECASE)
 _QQ_FILLBLANK_SUFFIX_RE = re.compile(r"\s*[_＿]*\s*\{fillblank-[^{}]+\}", re.IGNORECASE)
@@ -315,6 +322,20 @@ def _build_qq_parse_result(
     return info, title
 
 
+def _qq_not_open_error(started_on: Any) -> SurveyNotOpenError:
+    message = "腾讯问卷尚未开放"
+    if type(started_on) is not int or started_on <= 0:
+        return SurveyNotOpenError(message)
+    try:
+        opens_at = datetime.fromtimestamp(started_on, _BEIJING_TIME)
+    except (OSError, OverflowError, ValueError):
+        return SurveyNotOpenError(message)
+    return SurveyNotOpenError(
+        f"{message}，开放时间：{opens_at:%Y-%m-%d %H:%M:%S}（北京时间）",
+        opens_at=opens_at,
+    )
+
+
 async def _fetch_qq_locale_payload(
     survey_id: str,
     hash_value: str,
@@ -341,6 +362,9 @@ async def _fetch_qq_locale_payload(
         extra_params={"locale": locale},
     )
     questions_data = _ensure_qq_api_ok(questions_payload, f"questions?locale={locale}")
+    code = questions_data.get("code")
+    if type(code) is int and code == _QQ_QUESTIONS_CODE_NOT_OPEN:
+        raise _qq_not_open_error(meta_data.get("started_on"))
     questions = questions_data.get("questions")
     if not isinstance(questions, list) or not questions:
         raise RuntimeError(f"腾讯问卷题目接口未返回可解析的题目数据（locale={locale}）")
