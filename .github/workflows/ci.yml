@@ -46,7 +46,7 @@ jobs:
 
       - name: Run live survey submission regression
         if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'tag')
-        run: uv run python tests/test_upstream_live_survey_regression.py
+        run: uv run python tests/providers/test_upstream_live_survey_regression.py
 
   quality:
     name: Quality / Lint, type check, and build
@@ -70,6 +70,9 @@ jobs:
 
       - name: Check formatting and lint
         run: uv run ruff check .
+
+      - name: Check architecture and comment lint rules
+        run: uv run pytest tests/test_architecture_invariants.py -q
 
       - name: Type check
         run: uv run ty check
