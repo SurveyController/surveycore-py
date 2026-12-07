@@ -21,7 +21,7 @@ from surveycore import (
 from surveycore.core.task import ExecutionState
 from surveycore.providers import http_progress
 from surveycore.providers.common import detect_survey_provider, normalize_survey_parse_url
-from surveycore.providers.errors import SurveyNotOpenError, SurveyStoppedError
+from surveycore.providers.errors import SurveyNotOpenError, SurveyPausedError, SurveyStoppedError
 
 
 def test_url_detection_and_normalization() -> None:
@@ -55,6 +55,65 @@ async def test_parse_rejects_unknown_url_without_request() -> None:
         with pytest.raises(UnsupportedSurveyError):
             await SurveyClient(http_client).parse("https://example.invalid/survey")
     assert not called
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [2, 3])
+async def test_parse_tencent_checks_meta_status(status: int) -> None:
+    requests: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        endpoint = request.url.path.rsplit("/", 1)[-1]
+        requests.append(endpoint)
+        if endpoint == "session":
+            data = {}
+        elif endpoint == "meta":
+            data = {"status": status, "title": "问卷已停止"}
+        else:
+            assert endpoint == "questions"
+            data = {"code": 0, "questions": [{"id": "q-1", "type": "text", "title": "题目"}]}
+        return httpx.Response(200, json={"code": "OK", "status": 1, "data": data})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = SurveyClient(http)
+        url = "https://wj.qq.com/s2/123/hash/"
+        if status == 3:
+            with pytest.raises(SurveyUnavailableError) as caught:
+                await client.parse(url)
+            assert isinstance(caught.value.__cause__, SurveyStoppedError)
+            assert requests == ["session", "meta"]
+        else:
+            survey = await client.parse(url)
+            assert len(survey.questions) == 1
+            assert requests == ["session", "meta", "questions"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "paused"), [(1, True), (2, False), (True, False)])
+async def test_parse_credamo_checks_detail_status(status: int | bool, paused: bool) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/survey/noauth/detail/get/demoano"
+        return httpx.Response(200, json={
+            "success": True,
+            "data": {
+                "surveyStatus": status,
+                "surveyName": "问卷已暂停",
+                "blocks": [{"blockElements": [
+                    {"qstId": 1, "questionId": "q1", "qstNo": "Q1", "questionType": 1},
+                ]}],
+            },
+        })
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = SurveyClient(http)
+        url = "https://www.credamo.com/s/demoano"
+        if paused:
+            with pytest.raises(SurveyUnavailableError) as caught:
+                await client.parse(url)
+            assert isinstance(caught.value.__cause__, SurveyPausedError)
+        else:
+            survey = await client.parse(url)
+            assert len(survey.questions) == 1
 
 
 @pytest.mark.asyncio

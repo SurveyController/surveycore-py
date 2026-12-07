@@ -15,6 +15,7 @@ from surveycore.providers.contracts import (
     LOGIC_PARSE_STATUS_INCOMPLETE,
     LOGIC_PARSE_STATUS_UNKNOWN,
 )
+from surveycore.providers.errors import SurveyProviderStatusError, SurveyStoppedError
 from surveycore.tencent.provider.question_types import QQ_QUESTION_TYPES, qq_provider_type
 
 QQ_PROVIDER_TYPE_TO_INTERNAL = {
@@ -28,6 +29,7 @@ _QQ_URL_RE = re.compile(r"/s\d+/(\d+)/([A-Za-z0-9_-]+)/?$", re.IGNORECASE)
 _QQ_QUESTION_ID_TOKEN_RE = re.compile(r"\bq-[A-Za-z0-9_-]+\b", re.IGNORECASE)
 _QQ_PAGE_ID_TOKEN_RE = re.compile(r"\bp-[A-Za-z0-9_-]+\b", re.IGNORECASE)
 _QQ_HTTP_LOCALES = ("zhs", "zht", "zh", "en")
+_QQ_SURVEY_STATUS_STOPPED = 3
 _QQ_LOGIN_PATH_RE = re.compile(r"^/r/login\.html(?:/)?$", re.IGNORECASE)
 _QQ_FILLBLANK_TOKEN_RE = re.compile(r"\{fillblank-[^{}]+\}", re.IGNORECASE)
 _QQ_FILLBLANK_SUFFIX_RE = re.compile(r"\s*[_＿]*\s*\{fillblank-[^{}]+\}", re.IGNORECASE)
@@ -327,6 +329,9 @@ async def _fetch_qq_locale_payload(
         extra_params={"locale": locale},
     )
     meta_data = _ensure_qq_api_ok(meta_payload, f"meta?locale={locale}")
+    status = meta_data.get("status")
+    if type(status) is int and status == _QQ_SURVEY_STATUS_STOPPED:
+        raise SurveyStoppedError("腾讯问卷已停止收集")
 
     questions_payload = await _request_qq_api(
         survey_id,
@@ -364,6 +369,8 @@ async def _fetch_qq_survey_via_http(survey_id: str, hash_value: str) -> Tuple[Li
                 empty_error_message=f"腾讯问卷解析结果为空（locale={locale}）",
                 raw_rule=meta_data.get("rule"),
             )
+        except SurveyProviderStatusError:
+            raise
         except Exception as exc:
             _raise_if_qq_login_required(exc)
             last_error = exc
@@ -1049,6 +1056,8 @@ async def parse_qq_survey(url: str) -> Tuple[List[Dict[str, Any]], str]:
 
     try:
         return await _fetch_qq_survey_via_http(survey_id, hash_value)
+    except SurveyProviderStatusError:
+        raise
     except Exception as exc:
         _raise_if_qq_login_required(exc)
         logging.exception("腾讯问卷 HTTP 解析失败，url=%r", url)

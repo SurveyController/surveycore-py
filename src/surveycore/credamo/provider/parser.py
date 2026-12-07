@@ -14,6 +14,7 @@ from surveycore.providers.contracts import (
     LOGIC_PARSE_STATUS_INCOMPLETE,
     LOGIC_PARSE_STATUS_NONE,
 )
+from surveycore.providers.errors import SurveyPausedError
 
 from .http_runtime import (
     _as_mapping_list,
@@ -32,6 +33,7 @@ from .http_runtime import (
     _short_url_from_url,
 )
 
+_CREDAMO_SURVEY_STATUS_PAUSED = 1
 _QUESTION_NUMBER_RE = re.compile(r"^\s*(?:Q|题目?)\s*(\d+)\b", re.IGNORECASE)
 _TYPE_ONLY_TITLE_RE = re.compile(r"^\s*\[[^\]]+\]\s*$")
 _LEADING_TYPE_TAG_RE = re.compile(r"^(?:(?:\[[^\]]+\]|【[^】]+】)\s*)+")
@@ -688,6 +690,10 @@ async def parse_credamo_survey(url: str) -> Tuple[List[Dict[str, Any]], str]:
     headers = _request_headers(origin=origin, short_url=short_url, user_agent=DEFAULT_USER_AGENT)
     async with _CredamoHttpSession() as session:
         detail_data = await _fetch_detail(session, origin=origin, short_url=short_url, headers=headers)
+
+    status = detail_data.get("surveyStatus")
+    if type(status) is int and status == _CREDAMO_SURVEY_STATUS_PAUSED:
+        raise SurveyPausedError("见数问卷已暂停")
 
     raw_by_num = _numbered_raw_questions(_iter_raw_questions(detail_data))
     questions: List[Dict[str, Any]] = []
