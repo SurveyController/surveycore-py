@@ -67,6 +67,7 @@ class SurveyDefinition:
     title: str
     url: str
     questions: tuple[SurveyQuestion, ...]
+    allow_weixin: bool | None = field(default=None, kw_only=True)
 
 
 @dataclass

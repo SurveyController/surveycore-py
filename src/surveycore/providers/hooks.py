@@ -29,7 +29,10 @@ def build_parse_hook(provider: str, target: HookTarget):
         value = _load_hook(target)(url)
         if not inspect.isawaitable(value):
             raise TypeError(f"解析 hook 必须返回 awaitable: {target[0]}.{target[1]}")
-        info, title = await value
+        result = await value
+        if isinstance(result, SurveyDefinition):
+            return result
+        info, title = result
         return build_survey_definition(provider, title, info)
 
     return _parse

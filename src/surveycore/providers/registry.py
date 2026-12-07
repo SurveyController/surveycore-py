@@ -33,7 +33,7 @@ def _resolve_provider(*, provider: Optional[str] = None, ctx: Any = None) -> str
     return SURVEY_PROVIDER_WJX
 
 
-_WJX_PARSE: HookTarget = ("surveycore.wjx.provider.parser", "parse_wjx_survey")
+_WJX_PARSE: HookTarget = ("surveycore.wjx.provider.parser", "parse_wjx_survey_definition")
 _QQ_PARSE: HookTarget = ("surveycore.tencent.provider.parser", "parse_qq_survey")
 _CREDAMO_PARSE: HookTarget = ("surveycore.credamo.provider.parser", "parse_credamo_survey")
 

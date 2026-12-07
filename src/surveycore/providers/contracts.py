@@ -112,6 +112,7 @@ class SurveyDefinition:
     provider: str
     title: str
     questions: List[SurveyQuestionMeta]
+    allow_weixin: bool | None = field(default=None, kw_only=True)
 
 
 SurveyQuestionInput = SurveyQuestionMeta | Mapping[str, Any]
@@ -414,10 +415,17 @@ def normalize_survey_questions(provider: str, questions: Iterable[SurveyQuestion
     return ensure_survey_question_metas(questions, default_provider=normalized_provider)
 
 
-def build_survey_definition(provider: str, title: str, questions: Iterable[SurveyQuestionInput]) -> SurveyDefinition:
+def build_survey_definition(
+    provider: str,
+    title: str,
+    questions: Iterable[SurveyQuestionInput],
+    *,
+    allow_weixin: bool | None = None,
+) -> SurveyDefinition:
     normalized_provider = normalize_survey_provider(provider, default=SURVEY_PROVIDER_WJX)
     return SurveyDefinition(
         provider=normalized_provider,
         title=str(title or "").strip(),
         questions=normalize_survey_questions(normalized_provider, questions),
+        allow_weixin=allow_weixin,
     )

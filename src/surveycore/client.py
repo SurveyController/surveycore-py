@@ -121,7 +121,13 @@ class SurveyClient:
                 raise SurveyUnavailableError(message) from exc
             raise SurveyParseError(message) from exc
         questions = tuple(_question_from_meta(item) for item in definition.questions)
-        return SurveyDefinition(provider=definition.provider, title=definition.title, url=normalized, questions=questions)
+        return SurveyDefinition(
+            provider=definition.provider,
+            title=definition.title,
+            url=normalized,
+            questions=questions,
+            allow_weixin=definition.allow_weixin,
+        )
 
     def _execution_config(self, config: RunConfig, survey: SurveyDefinition | None) -> ExecutionConfig:
         provider = self._resolve_provider(config)

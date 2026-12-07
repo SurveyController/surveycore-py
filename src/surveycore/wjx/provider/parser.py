@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from selectolax.lexbor import LexborHTMLParser
 
 import surveycore.network.http as http_client
 from surveycore.app.config import DEFAULT_HTTP_HEADERS
+from surveycore.providers.common import SURVEY_PROVIDER_WJX
+from surveycore.providers.contracts import SurveyDefinition, build_survey_definition
 from surveycore.providers.errors import (
     SurveyEnterpriseUnavailableError,
     SurveyNotOpenError,
@@ -30,6 +33,7 @@ NOT_OPEN_SURVEY_ERROR_MESSAGE = "该问卷暂未开放，无法解析"
 _PAGE_SUMMARY_MAX_LENGTH = 120
 _PARSE_RETRY_ATTEMPTS = 3
 _PARSE_RETRY_DELAY_SECONDS = 0.35
+_ALLOW_WEIXIN_RE = re.compile(r"^[ \t]*var[ \t]+allowWeiXin[ \t]*=[ \t]*([01])[ \t]*;", re.MULTILINE)
 
 
 def _format_not_open_time(match) -> str:
@@ -165,21 +169,28 @@ def _parse_wjx_html(html: str) -> Tuple[List[Dict[str, Any]], str]:
     return parse_survey_questions_from_html(html), extract_survey_title_from_html(html) or ""
 
 
-async def parse_wjx_survey(url: str) -> Tuple[List[Dict[str, Any]], str]:
-    resp = None
+def _extract_allow_weixin(html: str) -> bool | None:
+    for script in LexborHTMLParser(html).css("script:not([src])"):
+        match = _ALLOW_WEIXIN_RE.search(script.text())
+        if match is not None:
+            return match[1] == "1"
+    return None
+
+
+async def _load_wjx_survey(url: str) -> tuple[list[dict[str, Any]], str, str]:
+    html = ""
     try:
-        info: List[Dict[str, Any]] = []
-        title = ""
         for attempt in range(1, _PARSE_RETRY_ATTEMPTS + 1):
             resp = await http_client.aget(url, timeout=12, headers=DEFAULT_HTTP_HEADERS, proxies={})
             resp.raise_for_status()
-            info, title = _parse_wjx_html(resp.text)
+            html = resp.text
+            info, title = _parse_wjx_html(html)
             if info:
-                await load_multilevel_options(info, resp.text, url)
-                break
+                await load_multilevel_options(info, html, url)
+                return info, _normalize_html_text(title) if title else "", html
             if attempt >= _PARSE_RETRY_ATTEMPTS:
                 break
-            summary = _build_unparseable_page_summary(resp.text)
+            summary = _build_unparseable_page_summary(html)
             logging.warning(
                 "问卷星解析命中临时空页面，准备重试 | url=%r | attempt=%s/%s | summary=%s",
                 url,
@@ -199,11 +210,20 @@ async def parse_wjx_survey(url: str) -> Tuple[List[Dict[str, Any]], str]:
         if getattr(exc, "winerror", None) == 10013:
             raise RuntimeError(f"无法获取问卷网页：WinError 10013：{exc}") from exc
         raise RuntimeError(f"无法获取问卷网页：{exc}") from exc
-    if not info:
-        summary = _build_unparseable_page_summary(getattr(resp, "text", ""))
-        raise RuntimeError(f"无法打开问卷链接，HTTP 页面未返回可解析题目：{summary}")
-    normalized_title = _normalize_html_text(title) if title else ""
-    return info, normalized_title
+    summary = _build_unparseable_page_summary(html)
+    raise RuntimeError(f"无法打开问卷链接，HTTP 页面未返回可解析题目：{summary}")
+
+
+async def parse_wjx_survey(url: str) -> Tuple[List[Dict[str, Any]], str]:
+    questions, title, _ = await _load_wjx_survey(url)
+    return questions, title
+
+
+async def parse_wjx_survey_definition(url: str) -> SurveyDefinition:
+    questions, title, html = await _load_wjx_survey(url)
+    return build_survey_definition(
+        SURVEY_PROVIDER_WJX, title, questions, allow_weixin=_extract_allow_weixin(html)
+    )
 
 
 __all__ = [

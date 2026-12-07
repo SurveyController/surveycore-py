@@ -57,7 +57,19 @@ async def test_parse_rejects_unknown_url_without_request() -> None:
 
 
 @pytest.mark.asyncio
-async def test_parse_wjx_returns_public_definition() -> None:
+@pytest.mark.parametrize(
+    ("marker_html", "allow_weixin"),
+    [
+        ("<script>var allowWeiXin=1;</script>", True),
+        ("<script>var allowWeiXin = 0;</script>", False),
+        ("<script>var allowWeiXin=10;</script>", None),
+        ("<p>var allowWeiXin=1;</p>", None),
+        ("", None),
+    ],
+)
+async def test_parse_wjx_returns_public_definition(
+    marker_html: str, allow_weixin: bool | None,
+) -> None:
     html = """
     <html><head><title>集成测试 - 问卷星</title></head><body>
       <div id="divQuestion"><fieldset>
@@ -71,13 +83,14 @@ async def test_parse_wjx_returns_public_definition() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.host == "www.wjx.cn"
-        return httpx.Response(200, text=html)
+        return httpx.Response(200, text=html.replace("</head>", f"{marker_html}</head>"))
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         definition = await SurveyClient(http_client).parse("https://www.wjx.cn/vj/integration.aspx")
 
     assert definition.provider == "wjx"
     assert definition.title == "集成测试"
+    assert definition.allow_weixin is allow_weixin
     assert definition.questions[0].type_code == "3"
     assert definition.questions[0].provider_type == "3"
     assert definition.questions[0].option_texts == ("甲", "乙")
