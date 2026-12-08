@@ -186,6 +186,8 @@ class DistributionRuntimeMixin:
                 self.joint_answering_threads.discard(key)
         for key, reservation in expired_items:
             if reservation is None:
+                if getattr(self, "reverse_fill_runtime", None) is None:
+                    self.release_reverse_fill_sample(key, requeue=True)
                 continue
             expected_row, expected_token = reservation
             self.release_reverse_fill_sample(

@@ -183,3 +183,15 @@ class TestExecutionState:
         assert not state.is_joint_sample_quota_exhausted(1)
         assert state.commit_joint_sample("C") == 0
         assert state.is_joint_sample_quota_exhausted(1)
+
+    def test_expire_stale_joint_reservation_invokes_legacy_hook_when_reverse_fill_disabled(self) -> None:
+        state = ExecutionState()
+        released: list[tuple[str, bool]] = []
+        state.release_reverse_fill_sample = lambda thread_name, *, requeue=True: (
+            released.append((thread_name, requeue))
+        )
+        assert state.reserve_joint_sample(2, thread_name="Worker-1") == 0
+        state.joint_reserved_sample_started_at_by_thread["Worker-1"] -= 10.0
+
+        assert state.expire_stale_joint_sample_reservations(1.0) == 1
+        assert released == [("Worker-1", True)]
