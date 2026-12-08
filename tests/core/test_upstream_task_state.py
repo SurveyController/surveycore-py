@@ -96,3 +96,59 @@ class TestExecutionState:
         state = ExecutionState(config=ExecutionConfig())
         with pytest.raises(AttributeError, match="state.config.target_num"):
             state.target_num = 10
+
+    def test_expire_stale_joint_reservation_does_not_release_workers_new_reverse_fill_row(self) -> None:
+        from surveycore.core.reverse_fill.schema import ReverseFillSampleRow, ReverseFillSpec
+
+        spec = ReverseFillSpec(
+            source_path="demo.xlsx",
+            selected_format="wjx_text",
+            detected_format="wjx_text",
+            start_row=2,
+            total_samples=2,
+            available_samples=2,
+            target_num=2,
+            samples=[
+                ReverseFillSampleRow(data_row_number=1, worksheet_row_number=2, answers={}),
+                ReverseFillSampleRow(data_row_number=2, worksheet_row_number=3, answers={}),
+            ],
+        )
+        state = ExecutionState(config=ExecutionConfig(target_num=2, reverse_fill_spec=spec))
+        state.initialize_reverse_fill_runtime()
+
+        assert state.reserve_joint_sample(2, thread_name="Worker-1") == 0
+        assert state.acquire_reverse_fill_sample("Worker-1").sample is not None
+        state.joint_reserved_sample_started_at_by_thread["Worker-1"] -= 10.0
+
+        entered_release = threading.Event()
+        allow_release = threading.Event()
+        original_release = state.release_reverse_fill_sample
+
+        def intercepted_release(*args: object, **kwargs: object) -> int | None:
+            entered_release.set()
+            assert allow_release.wait(timeout=2.0)
+            return original_release(*args, **kwargs)
+
+        state.release_reverse_fill_sample = intercepted_release
+
+        cleaner = threading.Thread(
+            target=state.expire_stale_joint_sample_reservations,
+            args=(1.0,),
+            name="Cleaner",
+        )
+        cleaner.start()
+        assert entered_release.wait(timeout=2.0)
+
+        assert state.commit_reverse_fill_sample("Worker-1") == 1
+        assert state.reserve_joint_sample(2, thread_name="Worker-1") == 0
+        reacquired = state.acquire_reverse_fill_sample("Worker-1")
+        assert reacquired.sample is not None
+        assert reacquired.sample.data_row_number == 2
+
+        allow_release.set()
+        cleaner.join(timeout=2.0)
+        assert not cleaner.is_alive()
+
+        other = state.acquire_reverse_fill_sample("Worker-2")
+        assert other.status == "waiting"
+        assert state.commit_reverse_fill_sample("Worker-1") == 2

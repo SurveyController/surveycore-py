@@ -537,3 +537,82 @@ async def test_run_parses_once_submits_each_attempt_and_applies_interval(monkeyp
     assert len(submitted) == 3
     assert all(request.config.target == 1 for request in submitted)
     assert all(request.survey is survey for request in submitted)
+
+
+def test_execution_config_propagates_credamo_answer_datetime_window() -> None:
+    from surveycore import ConfigError
+    from surveycore.credamo.provider.http_runtime import _sample_answer_start_time_ms
+
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _request: httpx.Response(200)))
+    client = SurveyClient(http_client)
+    config = RunConfig(
+        url="https://www.credamo.com/s/demo_",
+        provider="credamo",
+        answer_datetime_window=("2026-01-01", "2026-01-02"),
+    )
+    execution = client._execution_config(config, None)
+    expected_start = int(datetime.fromisoformat("2026-01-01").timestamp() * 1000)
+    expected_end = int(datetime.fromisoformat("2026-01-02").timestamp() * 1000)
+    assert execution.answer_datetime_window_ms == (expected_start, expected_end)
+
+    sampled = _sample_answer_start_time_ms(
+        execution,
+        init_started_at_ms=123,
+        duration_seconds=10.0,
+    )
+    assert expected_start <= sampled <= expected_end - 10_000
+
+    with pytest.raises(ConfigError):
+        client._execution_config(
+            RunConfig(
+                url="https://www.credamo.com/s/demo_",
+                provider="credamo",
+                answer_datetime_window=("2026-01-02", "2026-01-01"),
+            ),
+            None,
+        )
+    with pytest.raises(ConfigError):
+        client._execution_config(
+            RunConfig(
+                url="https://www.credamo.com/s/demo_",
+                provider="credamo",
+                answer_datetime_window=("2026-01-01", ""),
+            ),
+            None,
+        )
+
+
+@pytest.mark.parametrize(
+    ("provider", "url"),
+    [
+        ("qq", "https://wj.qq.com/s2/12345/abcd/"),
+        ("credamo", "https://www.credamo.com/s/demo_"),
+    ],
+)
+def test_execution_config_preserves_provider_on_metas_and_default_entries(
+    provider: str, url: str
+) -> None:
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _request: httpx.Response(200)))
+    client = SurveyClient(http_client)
+    survey = SurveyDefinition(
+        provider=provider,
+        title="平台归属测试",
+        url=url,
+        questions=(
+            SurveyQuestion(
+                num=1,
+                title="单选题",
+                type_code="3",
+                provider_page_id="p",
+                provider_question_id="q",
+                options=2,
+                option_texts=("A", "B"),
+            ),
+        ),
+    )
+    execution = client._execution_config(RunConfig(url=url, provider=provider), survey)
+    assert execution.survey_provider == provider
+    assert execution.questions_metadata[1].provider == provider
+    assert execution.question_entries[0].survey_provider == provider
+    assert f"{provider}:p:q" in execution.provider_question_config_index_map
+    assert "wjx:p:q" not in execution.provider_question_config_index_map

@@ -111,7 +111,7 @@ class TestNormalizationRuntime:
         assert ctx.texts_prob[0] == [0.25, 0.75]
         assert ctx.text_ai_flags[0] is True
         assert ctx.text_titles[0] == "填空"
-        assert ctx.text_entry_types == ["text", "multi_text", "text"]
+        assert ctx.text_entry_types == ["text", "multi_text"]
         assert ctx.text_ai_flags[1] is True
         assert ctx.multi_text_blank_int_ranges[1] == [[3, 9], []]
         assert ctx.question_config_index_map[12] == ("location", -1)
@@ -326,3 +326,44 @@ class TestNormalizationRuntime:
         )
 
         assert ctx.texts == [["__RANDOM_INT__:3:9"]]
+
+    @pytest.mark.asyncio
+    async def test_location_before_text_does_not_shift_text_config_index(self) -> None:
+        from surveycore.core.task import ExecutionState
+        from surveycore.providers.answering.builders import build_text_action
+        from surveycore.providers.contracts import SurveyQuestionMeta
+
+        ctx = ExecutionConfig()
+        entries = [
+            QuestionEntry(
+                "text",
+                -1,
+                texts=["LOC"],
+                question_num=1,
+                is_location=True,
+                location_parts=["北京市", "北京市", "海淀区"],
+            ),
+            QuestionEntry(
+                "text",
+                -1,
+                texts=["Q2"],
+                question_num=2,
+            ),
+        ]
+        configure_probabilities(entries, ctx)
+
+        assert ctx.question_config_index_map[1] == ("location", -1)
+        assert ctx.question_config_index_map[2] == ("text", 0)
+        assert ctx.texts == [["Q2"]]
+
+        state = ExecutionState(config=ctx)
+        meta = SurveyQuestionMeta(num=2, title="普通填空", type_code="1", text_inputs=1)
+        action = await build_text_action(
+            meta,
+            ctx.question_config_index_map[2][1],
+            state,
+            provider="wjx",
+            thread_name="Worker-1",
+            allow_ai_placeholder=False,
+        )
+        assert action.text_values == ("Q2",)

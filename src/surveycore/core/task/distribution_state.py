@@ -19,7 +19,15 @@ if TYPE_CHECKING:
         def reserve_joint_sample(self, sample_count: int, thread_name: Optional[str] = None) -> Optional[int]: ...
         def is_joint_sample_quota_exhausted(self, sample_count: int) -> bool: ...
         def expire_stale_joint_sample_reservations(self, max_age_seconds: float) -> int: ...
-        def release_reverse_fill_sample(self, thread_name: Optional[str] = None, *, requeue: bool = True) -> Optional[int]: ...
+        def peek_reverse_fill_reservation(self, thread_name: Optional[str] = None) -> Optional[Tuple[int, int]]: ...
+        def release_reverse_fill_sample(
+            self,
+            thread_name: Optional[str] = None,
+            *,
+            requeue: bool = True,
+            expected_row: Optional[int] = None,
+            expected_token: Optional[int] = None,
+        ) -> Optional[int]: ...
         def notify_runtime_change(self) -> None: ...
         def wait_for_runtime_change(
             self,
@@ -154,8 +162,9 @@ class DistributionRuntimeMixin:
         if max_age <= 0:
             return 0
         now = time.monotonic()
-        expired_keys: list[str] = []
+        expired_items: list[tuple[str, tuple[int, int] | None]] = []
         with self.lock:
+            expired_keys: list[str] = []
             for key, reserved_at in list(self.joint_reserved_sample_started_at_by_thread.items()):
                 if key in self.joint_answering_threads:
                     continue
@@ -165,14 +174,24 @@ class DistributionRuntimeMixin:
                 if now - float(reserved_at or now) >= max_age:
                     expired_keys.append(key)
             for key in expired_keys:
+                reservation = self.peek_reverse_fill_reservation(key)
+                expired_items.append((key, reservation))
                 self.joint_reserved_sample_by_thread.pop(key, None)
                 self.joint_reserved_sample_started_at_by_thread.pop(key, None)
                 self.joint_answering_threads.discard(key)
-        for key in expired_keys:
-            self.release_reverse_fill_sample(key, requeue=True)
-        if expired_keys:
+        for key, reservation in expired_items:
+            if reservation is None:
+                continue
+            expected_row, expected_token = reservation
+            self.release_reverse_fill_sample(
+                key,
+                requeue=True,
+                expected_row=expected_row,
+                expected_token=expected_token,
+            )
+        if expired_items:
             self.notify_runtime_change()
-        return len(expired_keys)
+        return len(expired_items)
 
     def is_joint_sample_quota_exhausted(
         self: "_DistributionRuntimeHost",

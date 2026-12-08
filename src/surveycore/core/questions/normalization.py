@@ -326,7 +326,7 @@ def configure_probabilities(
             else:
                 register(entry, question_num, "text", text_index)
                 text_index += 1
-            _configure_text(entry, probs, ctx)
+                _configure_text(entry, probs, ctx)
 
     if not reliability_mode_enabled or any(ctx.question_dimension_map.values()):
         return

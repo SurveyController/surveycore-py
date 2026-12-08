@@ -6,6 +6,7 @@ import time
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -17,7 +18,7 @@ from .core.questions.config import (
     configure_probabilities,
 )
 from .core.task import ExecutionConfig, ExecutionState
-from .errors import SurveyParseError, SurveyUnavailableError, UnsupportedSurveyError
+from .errors import ConfigError, SurveyParseError, SurveyUnavailableError, UnsupportedSurveyError
 from .models import (
     RunConfig,
     SubmissionRequest,
@@ -29,12 +30,58 @@ from .network.http import bind
 from .providers.common import (
     detect_survey_provider,
     normalize_survey_parse_url,
+    normalize_survey_provider,
+    supports_answer_datetime_window,
 )
 from .providers.contracts import SurveyQuestionMeta
 from .providers.errors import SurveyProviderStatusError
 from .providers.registry import fill_survey_http, parse_survey
 from .runtime import completed_results
 from .transport import require_async_client
+
+
+_DATETIME_WINDOW_FALLBACK_FORMATS = (
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%d %H:%M",
+    "%Y-%m-%d",
+    "%Y/%m/%d %H:%M:%S",
+    "%Y/%m/%d %H:%M",
+    "%Y/%m/%d",
+)
+
+
+def _parse_window_datetime(value: str) -> datetime:
+    text = str(value or "").strip()
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        pass
+    for fmt in _DATETIME_WINDOW_FALLBACK_FORMATS:
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    raise ConfigError(f"作答日期时间窗口格式无效：{value!r}")
+
+
+def _parse_answer_datetime_window_ms(window: tuple[str, str]) -> tuple[int, int]:
+    if not isinstance(window, (list, tuple)) or len(window) != 2:
+        raise ConfigError("answer_datetime_window 必须是包含起止时间的二元组")
+    start_text = str(window[0] or "").strip()
+    end_text = str(window[1] or "").strip()
+    if not start_text and not end_text:
+        return (0, 0)
+    if not start_text or not end_text:
+        raise ConfigError("作答日期时间窗口必须同时提供开始时间和结束时间")
+    start_dt = _parse_window_datetime(start_text)
+    end_dt = _parse_window_datetime(end_text)
+    if (start_dt.tzinfo is None) != (end_dt.tzinfo is None):
+        raise ConfigError("作答日期时间窗口的起止时间时区格式必须一致")
+    start_ms = int(start_dt.timestamp() * 1000)
+    end_ms = int(end_dt.timestamp() * 1000)
+    if end_ms <= start_ms:
+        raise ConfigError("作答日期时间窗口的结束时间必须晚于开始时间")
+    return (start_ms, end_ms)
 
 
 def _question_from_meta(item: SurveyQuestionMeta) -> SurveyQuestion:
@@ -132,11 +179,20 @@ class SurveyClient:
     def _execution_config(self, config: RunConfig, survey: SurveyDefinition | None) -> ExecutionConfig:
         provider = self._resolve_provider(config)
         normalized_url = normalize_survey_parse_url(config.url)
-        legacy_questions = to_question_metas(survey.questions if survey else ())
+        effective_provider = normalize_survey_provider(
+            survey.provider if survey is not None else provider,
+            default=provider,
+        )
+        legacy_questions = to_question_metas(
+            survey.questions if survey else (),
+            provider=effective_provider,
+        )
         entries: list[QuestionEntry] = [QuestionEntry(**{
             key: getattr(item, key) for key in QuestionEntry.__dataclass_fields__
             if hasattr(item, key)
         }) for item in config.questions]
+        for entry in entries:
+            entry.survey_provider = effective_provider
         if not entries and legacy_questions:
             entries = list(build_default_question_entries(legacy_questions, survey_url=normalized_url, existing_entries=[]))
         weixin_only = bool(survey and survey.allow_weixin)
@@ -145,6 +201,8 @@ class SurveyClient:
             if weixin_only
             else dict(config.user_agent_ratios)
         )
+        parsed_window_ms = _parse_answer_datetime_window_ms(config.answer_datetime_window)
+        window_ms = parsed_window_ms if supports_answer_datetime_window(provider) else (0, 0)
         execution = ExecutionConfig(
             url=normalized_url,
             survey_provider=provider,
@@ -152,6 +210,7 @@ class SurveyClient:
             num_threads=max(1, int(config.concurrency)),
             answer_duration_range_seconds=(config.answer_duration[0], config.answer_duration[1]),
             submit_interval_range_seconds=(config.submit_interval[0], config.submit_interval[1]),
+            answer_datetime_window_ms=window_ms,
             random_user_agent_enabled=bool(config.random_user_agent),
             user_agent_ratios=effective_ua_ratios,
             answer_rules=list(config.answer_rules),

@@ -143,10 +143,12 @@ class ReverseFillRuntimeState:
     queued_row_numbers: Deque[int] = field(default_factory=deque)
     samples_by_row_number: Dict[int, ReverseFillSampleRow] = field(default_factory=dict)
     reserved_row_by_thread: Dict[str, int] = field(default_factory=dict)
+    reserved_token_by_thread: Dict[str, int] = field(default_factory=dict)
     failure_count_by_row: Dict[int, int] = field(default_factory=dict)
     committed_row_numbers: set[int] = field(default_factory=set)
     discarded_row_numbers: set[int] = field(default_factory=set)
     lock: Lock = field(default_factory=Lock, repr=False, compare=False)
+    _reservation_seq: int = field(default=0, repr=False, compare=False)
 
 
 @dataclass(frozen=True)

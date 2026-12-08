@@ -50,13 +50,32 @@ class ReverseFillRuntimeMixin:
             completed=self.cur_num,
         )
 
+    def peek_reverse_fill_reservation(
+        self: _ReverseFillHost, thread_name: str | None = None
+    ) -> tuple[int, int] | None:
+        if self.reverse_fill_runtime is None:
+            return None
+        return runtime.peek_reservation(self.reverse_fill_runtime, _worker_key(thread_name))
+
     def release_reverse_fill_sample(
-        self: _ReverseFillHost, thread_name: str | None = None, *, requeue: bool = True
+        self: _ReverseFillHost,
+        thread_name: str | None = None,
+        *,
+        requeue: bool = True,
+        expected_row: int | None = None,
+        expected_token: int | None = None,
     ) -> int | None:
         if self.reverse_fill_runtime is None:
             return None
-        row = runtime.release_sample(self.reverse_fill_runtime, _worker_key(thread_name), requeue=requeue)
-        self.notify_runtime_change()
+        row = runtime.release_sample(
+            self.reverse_fill_runtime,
+            _worker_key(thread_name),
+            requeue=requeue,
+            expected_row=expected_row,
+            expected_token=expected_token,
+        )
+        if row is not None:
+            self.notify_runtime_change()
         return row
 
     def commit_reverse_fill_sample(

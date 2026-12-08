@@ -51,7 +51,9 @@ def acquire_sample(
             )
         if runtime.queued_row_numbers:
             row = runtime.queued_row_numbers.popleft()
+            runtime._reservation_seq += 1
             runtime.reserved_row_by_thread[worker] = row
+            runtime.reserved_token_by_thread[worker] = runtime._reservation_seq
             return ReverseFillAcquireResult(
                 status="acquired", sample=runtime.samples_by_row_number[row], message="reserved"
             )
@@ -64,11 +66,33 @@ def acquire_sample(
         return ReverseFillAcquireResult(status="waiting", message="reverse_fill_waiting")
 
 
+def peek_reservation(runtime: ReverseFillRuntimeState, worker: str) -> tuple[int, int] | None:
+    with runtime.lock:
+        row = runtime.reserved_row_by_thread.get(worker)
+        if row is None:
+            return None
+        token = runtime.reserved_token_by_thread.get(worker, 0)
+        return row, token
+
+
 def release_sample(
-    runtime: ReverseFillRuntimeState, worker: str, *, requeue: bool = True
+    runtime: ReverseFillRuntimeState,
+    worker: str,
+    *,
+    requeue: bool = True,
+    expected_row: int | None = None,
+    expected_token: int | None = None,
 ) -> int | None:
     with runtime.lock:
+        current_row = runtime.reserved_row_by_thread.get(worker)
+        if current_row is None:
+            return None
+        if expected_row is not None and current_row != expected_row:
+            return None
+        if expected_token is not None and runtime.reserved_token_by_thread.get(worker) != expected_token:
+            return None
         row = runtime.reserved_row_by_thread.pop(worker, None)
+        runtime.reserved_token_by_thread.pop(worker, None)
         if row is not None:
             if requeue:
                 runtime.queued_row_numbers.appendleft(row)
@@ -80,6 +104,7 @@ def release_sample(
 def commit_sample(runtime: ReverseFillRuntimeState, worker: str) -> int | None:
     with runtime.lock:
         row = runtime.reserved_row_by_thread.pop(worker, None)
+        runtime.reserved_token_by_thread.pop(worker, None)
         if row is not None:
             runtime.committed_row_numbers.add(row)
             runtime.failure_count_by_row.pop(row, None)
@@ -91,6 +116,7 @@ def fail_sample(
 ) -> tuple[int | None, bool]:
     with runtime.lock:
         row = runtime.reserved_row_by_thread.pop(worker, None)
+        runtime.reserved_token_by_thread.pop(worker, None)
         if row is None:
             return None, False
         failures = runtime.failure_count_by_row.get(row, 0) + 1

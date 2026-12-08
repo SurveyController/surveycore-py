@@ -3,10 +3,16 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from .models import SurveyQuestion
+from .providers.common import SURVEY_PROVIDER_WJX, normalize_survey_provider
 from .providers.contracts import SurveyQuestionMeta
 
 
-def to_question_metas(questions: Iterable[SurveyQuestion]) -> list[SurveyQuestionMeta]:
+def to_question_metas(
+    questions: Iterable[SurveyQuestion],
+    *,
+    provider: str | None = None,
+) -> list[SurveyQuestionMeta]:
+    resolved_provider = normalize_survey_provider(provider, default=SURVEY_PROVIDER_WJX)
     return [
         SurveyQuestionMeta(
             num=int(question.num),
@@ -17,6 +23,7 @@ def to_question_metas(questions: Iterable[SurveyQuestion]) -> list[SurveyQuestio
             option_texts=list(question.option_texts),
             row_texts=list(question.row_texts),
             page=int(question.page),
+            provider=resolved_provider,
             provider_question_id=str(question.provider_question_id),
             provider_page_id=str(question.provider_page_id),
             required=bool(question.required),
