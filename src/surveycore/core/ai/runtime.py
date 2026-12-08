@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 import re
+from collections.abc import Sequence
 from typing import Any, List, Optional
 
 
@@ -62,8 +63,11 @@ async def agenerate_ai_answer(
     except Exception as exc:
         raise AIRuntimeError(f"答案生成器调用失败：{exc}") from exc
     if question_type == "multi_fill_blank":
-        values = value if isinstance(value, list) else [part.strip() for part in str(value or "").split("||")]
-        values = [str(item or "").strip() for item in values if str(item or "").strip()]
+        if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+            raw_values = list(value)
+        else:
+            raw_values = [part.strip() for part in str(value or "").split("||")]
+        values = [str(item or "").strip() for item in raw_values if str(item or "").strip()]
         if blank_count and len(values) != int(blank_count):
             raise AIRuntimeError(f"答案生成器返回 {len(values)} 项，期望 {int(blank_count)} 项")
         if not values:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, List, Optional
 
 from surveycore.app.config import DEFAULT_FILL_TEXT, DIMENSION_UNGROUPED
@@ -205,7 +206,36 @@ def _configure_text(entry: QuestionEntry, probs: Any, ctx: ExecutionConfig) -> N
     ctx.multi_text_blank_int_ranges.append(normalized_blank_int_ranges)
 
 
-def _reset_question_config(ctx: ExecutionConfig) -> None:
+_CONFIG_FIELDS = (
+    "single_prob",
+    "droplist_prob",
+    "multiple_prob",
+    "matrix_prob",
+    "scale_prob",
+    "slider_targets",
+    "texts",
+    "texts_prob",
+    "text_entry_types",
+    "text_ai_flags",
+    "text_titles",
+    "location_parts",
+    "multi_text_blank_modes",
+    "multi_text_blank_ai_flags",
+    "multi_text_blank_int_ranges",
+    "single_option_fill_texts",
+    "single_attached_option_selects",
+    "droplist_option_fill_texts",
+    "multiple_option_fill_texts",
+    "question_config_index_map",
+    "provider_question_config_index_map",
+    "question_dimension_map",
+    "question_ordinal_score_map",
+    "question_strict_ratio_map",
+    "question_psycho_bias_map",
+)
+
+
+def _reset_question_config(ctx: Any) -> None:
     ctx.single_prob = []
     ctx.droplist_prob = []
     ctx.multiple_prob = []
@@ -238,23 +268,24 @@ def configure_probabilities(
     ctx: "ExecutionConfig",
     reliability_mode_enabled: bool = True,
 ) -> None:
-    _reset_question_config(ctx)
+    staging: Any = SimpleNamespace(questions_metadata=getattr(ctx, "questions_metadata", {}))
+    _reset_question_config(staging)
 
     def register(entry: QuestionEntry, question_num: int, kind: str, index: int) -> None:
         slot = (kind, index)
-        ctx.question_config_index_map[question_num] = slot
+        staging.question_config_index_map[question_num] = slot
         provider_key = make_provider_question_key(
             entry.survey_provider, entry.provider_page_id, entry.provider_question_id,
         )
         if provider_key:
-            ctx.provider_question_config_index_map[provider_key] = slot
+            staging.provider_question_config_index_map[provider_key] = slot
 
     reliability_candidates: list[tuple[int, bool, str]] = []
 
     def record_reliability(
         entry: QuestionEntry, question_num: int, strict_ratio: bool, *, ordinal_single: bool = False,
     ) -> None:
-        ctx.question_dimension_map[question_num] = _resolve_runtime_dimension(
+        staging.question_dimension_map[question_num] = _resolve_runtime_dimension(
             entry,
             reliability_mode_enabled=reliability_mode_enabled,
             strict_ratio=strict_ratio,
@@ -262,76 +293,81 @@ def configure_probabilities(
         )
         bias = entry.psycho_bias
         if entry.question_type == "matrix" and isinstance(bias, list):
-            ctx.question_psycho_bias_map[question_num] = list(bias)
+            staging.question_psycho_bias_map[question_num] = list(bias)
         else:
-            ctx.question_psycho_bias_map[question_num] = str(bias or "custom")
+            staging.question_psycho_bias_map[question_num] = str(bias or "custom")
         reliability_candidates.append((question_num, strict_ratio, entry.question_type))
 
     text_index = 0
     for index, entry in enumerate(entries, start=1):
         question_num = entry.question_num if entry.question_num is not None else index
         inferred_count = _infer_option_count(entry)
-        if inferred_count:
-            entry.option_count = inferred_count
+        option_count = inferred_count if inferred_count else entry.option_count
         probs = resolve_prob_config(
             entry.probabilities, entry.custom_weights, prefer_custom=entry.distribution_mode == "custom",
         )
         _raise_if_all_zero_attached_selects(entry, question_num)
         strict_ratio = is_strict_custom_ratio_mode(entry.distribution_mode, probs, entry.custom_weights)
-        ctx.question_strict_ratio_map[question_num] = strict_ratio
+        staging.question_strict_ratio_map[question_num] = strict_ratio
         kind = entry.question_type
 
         if kind == "single":
             _raise_if_all_zero_single_like(probs, question_num, kind)
-            register(entry, question_num, kind, len(ctx.single_prob))
-            meta = getattr(ctx, "questions_metadata", {}).get(question_num)
+            register(entry, question_num, kind, len(staging.single_prob))
+            meta = getattr(staging, "questions_metadata", {}).get(question_num)
             ordinal = infer_ordinal_option_mapping(list(meta.option_texts or []) if meta is not None else [])
-            if ordinal is not None and ordinal.option_count == max(1, entry.option_count):
-                ctx.question_ordinal_score_map[question_num] = list(ordinal.score_by_choice_index)
+            if ordinal is not None and ordinal.option_count == max(1, option_count):
+                staging.question_ordinal_score_map[question_num] = list(ordinal.score_by_choice_index)
                 record_reliability(entry, question_num, strict_ratio, ordinal_single=True)
-            ctx.single_prob.append(normalize_single_like_prob_config(probs, entry.option_count))
-            ctx.single_option_fill_texts.append(normalize_option_fill_texts(entry.option_fill_texts, entry.option_count))
-            ctx.single_attached_option_selects.append(copy.deepcopy(entry.attached_option_selects or []))
+            staging.single_prob.append(normalize_single_like_prob_config(probs, option_count))
+            staging.single_option_fill_texts.append(normalize_option_fill_texts(entry.option_fill_texts, option_count))
+            staging.single_attached_option_selects.append(copy.deepcopy(entry.attached_option_selects or []))
         elif kind == "dropdown":
             _raise_if_all_zero_single_like(probs, question_num, kind)
-            register(entry, question_num, kind, len(ctx.droplist_prob))
+            register(entry, question_num, kind, len(staging.droplist_prob))
             record_reliability(entry, question_num, strict_ratio)
-            ctx.droplist_prob.append(normalize_single_like_prob_config(probs, entry.option_count))
-            ctx.droplist_option_fill_texts.append(normalize_option_fill_texts(entry.option_fill_texts, entry.option_count))
+            staging.droplist_prob.append(normalize_single_like_prob_config(probs, option_count))
+            staging.droplist_option_fill_texts.append(normalize_option_fill_texts(entry.option_fill_texts, option_count))
         elif kind in ("scale", "score"):
             _raise_if_all_zero_single_like(probs, question_num, kind)
-            register(entry, question_num, kind, len(ctx.scale_prob))
+            register(entry, question_num, kind, len(staging.scale_prob))
             record_reliability(entry, question_num, strict_ratio)
-            ctx.scale_prob.append(normalize_single_like_prob_config(probs, entry.option_count))
+            staging.scale_prob.append(normalize_single_like_prob_config(probs, option_count))
         elif kind == "multiple":
-            register(entry, question_num, kind, len(ctx.multiple_prob))
             if not isinstance(probs, list):
                 raise ValueError("多选题必须提供概率列表，数值范围0-100")
-            ctx.multiple_prob.append([float(value) for value in probs])
-            ctx.multiple_option_fill_texts.append(normalize_option_fill_texts(entry.option_fill_texts, entry.option_count))
+            register(entry, question_num, kind, len(staging.multiple_prob))
+            staging.multiple_prob.append([float(value) for value in probs])
+            staging.multiple_option_fill_texts.append(normalize_option_fill_texts(entry.option_fill_texts, option_count))
         elif kind == "matrix":
             _raise_if_all_zero_matrix(probs, question_num)
-            register(entry, question_num, kind, len(ctx.matrix_prob))
+            register(entry, question_num, kind, len(staging.matrix_prob))
             record_reliability(entry, question_num, strict_ratio)
-            ctx.matrix_prob.extend(_matrix_weights(entry, probs, max(1, entry.rows)))
+            staging.matrix_prob.extend(_matrix_weights(entry, probs, max(1, entry.rows)))
         elif kind == "slider":
-            register(entry, question_num, kind, len(ctx.slider_targets))
-            ctx.slider_targets.append(_slider_target(entry, probs))
+            register(entry, question_num, kind, len(staging.slider_targets))
+            staging.slider_targets.append(_slider_target(entry, probs))
         elif kind == "order":
             register(entry, question_num, kind, -1)
         elif kind in ("text", "multi_text"):
             if entry.is_location:
                 register(entry, question_num, "location", -1)
-                ctx.location_parts[question_num] = [str(item or "").strip() for item in (entry.location_parts or [])[:3]]
+                staging.location_parts[question_num] = [str(item or "").strip() for item in (entry.location_parts or [])[:3]]
             else:
                 register(entry, question_num, "text", text_index)
                 text_index += 1
-                _configure_text(entry, probs, ctx)
+                _configure_text(entry, probs, staging)
 
-    if not reliability_mode_enabled or any(ctx.question_dimension_map.values()):
-        return
-    for question_num, strict_ratio, question_type in reliability_candidates:
-        supports_joint_ratio = question_type.strip() in JOINT_PSYCHOMETRIC_SUPPORTED_TYPES
-        if (strict_ratio and not supports_joint_ratio) or ctx.question_dimension_map.get(question_num):
-            continue
-        ctx.question_dimension_map[question_num] = GLOBAL_RELIABILITY_DIMENSION
+    if reliability_mode_enabled and not any(staging.question_dimension_map.values()):
+        for question_num, strict_ratio, question_type in reliability_candidates:
+            supports_joint_ratio = question_type.strip() in JOINT_PSYCHOMETRIC_SUPPORTED_TYPES
+            if (strict_ratio and not supports_joint_ratio) or staging.question_dimension_map.get(question_num):
+                continue
+            staging.question_dimension_map[question_num] = GLOBAL_RELIABILITY_DIMENSION
+
+    for entry in entries:
+        inferred_count = _infer_option_count(entry)
+        if inferred_count:
+            entry.option_count = inferred_count
+    for field_name in _CONFIG_FIELDS:
+        setattr(ctx, field_name, getattr(staging, field_name))

@@ -612,10 +612,10 @@ def _matrix_answer(raw_question: Mapping[str, Any], action: AnswerAction) -> dic
     rows = _as_mapping_list(raw_question.get("choices"))
     columns = _as_mapping_list(raw_question.get("answers"))
     question_num = int(action.question_num or 0)
+    if not rows or len(action.matrix_indices) != len(rows):
+        raise RuntimeError(f"见数第{question_num}题没有生成完整的矩阵答案")
     answer_rows: list[dict[str, Any]] = []
     for row_index, row in enumerate(rows):
-        if row_index >= len(action.matrix_indices):
-            continue
         selected_col = int(action.matrix_indices[row_index])
         column = _selected_item(columns, selected_col, question_num=question_num, label="矩阵列")
         answer_rows.append(
@@ -624,8 +624,6 @@ def _matrix_answer(raw_question: Mapping[str, Any], action: AnswerAction) -> dic
                 "choiceAnswerList": [{"answerId": _id_from_mapping(column, "answerId", "id")}],
             }
         )
-    if not answer_rows:
-        raise RuntimeError(f"见数第{question_num}题没有生成矩阵答案")
     return {
         "qstId": _id_from_mapping(raw_question, "qstId", "id"),
         "answerTime": 0,

@@ -187,3 +187,9 @@ class TestQuestionValidation:
         assert result is not None
         assert "第 22 题" in result
         assert "第 23 题" not in result
+
+    def test_multiple_validation_rejects_none_probabilities(self) -> None:
+        entry = QuestionEntry(question_type="multiple", probabilities=None, question_num=5)
+        result = validate_question_config([entry])
+        assert result is not None
+        assert "第 5 题（多选题）配置无效" in result

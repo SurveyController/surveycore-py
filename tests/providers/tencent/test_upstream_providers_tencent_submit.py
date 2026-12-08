@@ -89,3 +89,41 @@ async def test_tencent_parse_and_submit_all_answerable_question_types() -> None:
 
     assert result.success, result.error
     assert calls == ["session", "meta", "questions", "session", "questions", "answers", "session"]
+
+
+def test_tencent_matrix_with_blank_row_title_parses_and_encodes_all_rows() -> None:
+    from surveycore.credamo.provider.http_runtime import _matrix_answer as credamo_matrix_answer
+    from surveycore.providers.answering import AnswerAction
+    from surveycore.tencent.provider.http_runtime import _matrix_question_answer
+    from surveycore.tencent.provider.parser import _standardize_qq_questions
+
+    raw_question = {
+        "id": "q-matrix-1",
+        "type": "matrix_radio",
+        "title": "矩阵题",
+        "options": [{"id": "o1", "text": "选项1"}, {"id": "o2", "text": "选项2"}],
+        "sub_titles": [{"id": "r1", "text": ""}, {"id": "r2", "text": "B"}],
+    }
+    parsed = _standardize_qq_questions([raw_question])
+    assert parsed[0]["rows"] == 2
+    assert parsed[0]["row_texts"] == ["", "B"]
+
+    action = AnswerAction(
+        question_num=1,
+        question_id="q-matrix-1",
+        kind="matrix",
+        matrix_indices=(0, 1),
+    )
+    encoded = _matrix_question_answer(raw_question, action)
+    assert [group["id"] for group in encoded["groups"]] == ["r1", "r2"]
+
+    credamo_raw = {
+        "qstId": "cq-1",
+        "choices": [{"choiceId": "r1"}, {"choiceId": "r2"}],
+        "answers": [{"answerId": "a1"}, {"answerId": "a2"}],
+    }
+    with pytest.raises(RuntimeError, match="没有生成完整的矩阵答案"):
+        credamo_matrix_answer(
+            credamo_raw,
+            AnswerAction(question_num=1, kind="matrix", matrix_indices=(0,)),
+        )

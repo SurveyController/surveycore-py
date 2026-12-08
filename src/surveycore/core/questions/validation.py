@@ -148,23 +148,28 @@ def validate_question_config(
 
         if question_type == "multiple":
             weights = entry.custom_weights or entry.probabilities
-            if isinstance(weights, list):
-                positive_count = count_positive_weights(weights)
-                if positive_count <= 0:
-                    errors.append(
-                        f"第 {display_question_num} 题（多选题）配置无效：\n"
-                        "  - 当前所有选项概率都小于等于 0%\n"
-                        "  - 请至少将 1 个选项的概率设为大于 0%"
-                    )
-                    continue
-                minimum = question_info.multi_min_limit if question_info is not None else None
-                if minimum is not None and minimum > 0 and positive_count < minimum:
-                    errors.append(
-                        f"第 {display_question_num} 题（多选题）配置冲突：\n"
-                        f"  - 题目要求最少选择 {minimum} 项\n"
-                        f"  - 但只有 {positive_count} 个选项的概率大于 0%\n"
-                        f"  - 请至少将 {minimum} 个选项的概率设为大于 0%"
-                    )
+            if not isinstance(weights, list):
+                errors.append(
+                    f"第 {display_question_num} 题（多选题）配置无效：\n"
+                    "  - 多选题必须提供概率列表，数值范围 0-100%"
+                )
+                continue
+            positive_count = count_positive_weights(weights)
+            if positive_count <= 0:
+                errors.append(
+                    f"第 {display_question_num} 题（多选题）配置无效：\n"
+                    "  - 当前所有选项概率都小于等于 0%\n"
+                    "  - 请至少将 1 个选项的概率设为大于 0%"
+                )
+                continue
+            minimum = question_info.multi_min_limit if question_info is not None else None
+            if minimum is not None and minimum > 0 and positive_count < minimum:
+                errors.append(
+                    f"第 {display_question_num} 题（多选题）配置冲突：\n"
+                    f"  - 题目要求最少选择 {minimum} 项\n"
+                    f"  - 但只有 {positive_count} 个选项的概率大于 0%\n"
+                    f"  - 请至少将 {minimum} 个选项的概率设为大于 0%"
+                )
         if question_type in ("text", "multi_text") and question_info is not None:
             text_error = _validate_text(entry, display_question_num, question_info)
             if text_error:

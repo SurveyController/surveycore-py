@@ -144,3 +144,8 @@ def test_probability_config_normalization_and_custom_weight_precedence() -> None
     assert utils.resolve_prob_config([1, 0], custom, prefer_custom=True) == [1, 0]
     assert utils.resolve_prob_config(None, custom, prefer_custom=False) is None
     assert utils.resolve_prob_config(None, [[0], ["bad"]], prefer_custom=True) is None
+
+
+def test_large_finite_weights_normalize_without_overflow() -> None:
+    assert utils.normalize_probabilities([1e308, 1e308, 0.0]) == [0.5, 0.5, 0.0]
+    assert utils.normalize_droplist_probs([1e308, 1e308, 0.0], 3) == [0.5, 0.5, 0.0]

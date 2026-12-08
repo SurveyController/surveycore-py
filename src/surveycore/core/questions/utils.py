@@ -83,13 +83,19 @@ def weighted_index(probabilities: List[float]) -> int:
 
 
 def normalize_probabilities(values: List[float]) -> List[float]:
-    
     if not values:
         raise ValueError("概率列表不能为空")
-    total = sum(values)
-    if total <= 0:
+    floats = [float(value) for value in values]
+    if any(not math.isfinite(value) for value in floats):
+        raise ValueError("概率列表必须包含有限数值")
+    scale = max(abs(value) for value in floats)
+    if scale <= 0.0:
         raise ValueError("概率列表的和必须大于0")
-    return [value / total for value in values]
+    scaled = [value / scale for value in floats]
+    total = math.fsum(scaled)
+    if total <= 0.0:
+        raise ValueError("概率列表的和必须大于0")
+    return [value / total for value in scaled]
 
 
 def generate_random_chinese_name() -> str:
@@ -397,14 +403,23 @@ def normalize_droplist_probs(prob_config: Union[List[float], int, float, None], 
             base = [float(prob_config)]
         else:
             base = []
-        sanitized = [max(0.0, float(v)) if v is not None else 0.0 for v in base]
+        sanitized: List[float] = []
+        for v in base:
+            if v is None:
+                sanitized.append(0.0)
+                continue
+            numeric = float(v)
+            sanitized.append(max(0.0, numeric) if math.isfinite(numeric) else 0.0)
         if len(sanitized) < option_count:
             sanitized.extend([0.0] * (option_count - len(sanitized)))
         elif len(sanitized) > option_count:
             sanitized = sanitized[:option_count]
-        total = sum(sanitized)
-        if total > 0:
-            return [value / total for value in sanitized]
+        scale = max(sanitized) if sanitized else 0.0
+        if scale > 0.0:
+            scaled = [value / scale for value in sanitized]
+            total = math.fsum(scaled)
+            if total > 0.0:
+                return [value / total for value in scaled]
         return [1.0 / option_count] * option_count
     except Exception:
         return [1.0 / option_count] * option_count

@@ -367,3 +367,22 @@ class TestNormalizationRuntime:
             allow_ai_placeholder=False,
         )
         assert action.text_values == ("Q2",)
+
+    def test_configure_probabilities_preserves_previous_config_on_error(self) -> None:
+        ctx = ExecutionConfig()
+        configure_probabilities(
+            [QuestionEntry("single", [1.0, 3.0], option_count=2, question_num=1)],
+            ctx,
+        )
+        assert ctx.single_prob == [[0.25, 0.75]]
+        assert ctx.question_config_index_map == {1: ("single", 0)}
+
+        with pytest.raises(ValueError, match="多选题必须提供概率列表"):
+            configure_probabilities(
+                [QuestionEntry("multiple", None, question_num=5)],
+                ctx,
+            )
+
+        assert ctx.single_prob == [[0.25, 0.75]]
+        assert ctx.multiple_prob == []
+        assert ctx.question_config_index_map == {1: ("single", 0)}

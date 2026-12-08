@@ -21,12 +21,16 @@ def normalize_probability_list(values: List[float]) -> List[float]:
             value = 0.0
         cleaned.append(value)
 
-    total = sum(cleaned)
-    if total <= 0.0:
+    scale = max(cleaned) if cleaned else 0.0
+    if scale <= 0.0:
         if not cleaned:
             return []
         return [1.0 / len(cleaned)] * len(cleaned)
-    return [item / total for item in cleaned]
+    scaled = [item / scale for item in cleaned]
+    total = math.fsum(scaled)
+    if total <= 0.0:
+        return [1.0 / len(cleaned)] * len(cleaned)
+    return [item / total for item in scaled]
 
 
 def build_bias_target_probabilities(option_count: int, bias: str) -> List[float]:

@@ -111,3 +111,51 @@ def test_assert_no_ai_placeholders_checks_text_and_option_fill() -> None:
         )
     with pytest.raises(runtime.AIRuntimeError, match="未处理"):
         batch_runtime.assert_no_free_ai_placeholders_in_actions([option_action])
+
+
+@pytest.mark.asyncio
+async def test_generate_ai_answer_accepts_tuple_sequence_for_multi_fill_blank() -> None:
+    tuple_ctx = SimpleNamespace(
+        config=SimpleNamespace(answer_generator=lambda *_args, **_kwargs: ("A", "B"))
+    )
+    result = await runtime.agenerate_ai_answer(
+        "双空题目",
+        question_type="multi_fill_blank",
+        blank_count=2,
+        ctx=tuple_ctx,
+    )
+    assert result == ["A", "B"]
+
+
+@pytest.mark.asyncio
+async def test_prefill_ai_answers_preserves_multiple_questions_in_same_slot() -> None:
+    answers = iter(["1", "2"])
+    config = ExecutionConfig()
+    config.answer_generator = lambda *_args, **_kwargs: next(answers)
+    config.questions_metadata = {
+        1: SurveyQuestionMeta(num=1, title="题1", text_inputs=1),
+        2: SurveyQuestionMeta(num=2, title="题2", text_inputs=1),
+    }
+    state = ExecutionState(config=config)
+    actions = [
+        AnswerAction(
+            question_num=1,
+            kind="text",
+            text_values=(runtime.build_free_ai_text_placeholder(1, 0),),
+        ),
+        AnswerAction(
+            question_num=2,
+            kind="text",
+            text_values=(runtime.build_free_ai_text_placeholder(2, 0),),
+        ),
+    ]
+
+    await batch_runtime.prefill_free_ai_answers_for_questions(
+        list(config.questions_metadata.values()),
+        actions,
+        state,
+        thread_name="slot-1",
+    )
+
+    assert state.get_free_ai_prefill_answer("slot-1", 1) == ("1",)
+    assert state.get_free_ai_prefill_answer("slot-1", 2) == ("2",)

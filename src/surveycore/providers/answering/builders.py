@@ -194,7 +194,10 @@ async def build_text_action(
             except AIRuntimeError as exc:
                 provider_name = "问卷星" if provider == "wjx" else "腾讯问卷"
                 raise AIRuntimeError(f"{provider_name}第{current}题 AI 生成失败：{exc}") from exc
-            values = generated if isinstance(generated, list) else [generated]
+            if isinstance(generated, Sequence) and not isinstance(generated, (str, bytes, bytearray)):
+                values = list(generated)
+            else:
+                values = [generated]
             text_values = [str(item or "").strip() or DEFAULT_FILL_TEXT for item in values]
     if len(text_values) < blank_count:
         filler = text_values[-1] if text_values else DEFAULT_FILL_TEXT

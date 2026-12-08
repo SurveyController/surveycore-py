@@ -502,8 +502,7 @@ def _build_row_texts(question: Mapping[str, Any]) -> List[str]:
     row_texts: List[str] = []
     for item in raw_sub_titles:
         text = _normalize_html_text(str((item or {}).get("text") or ""))
-        if text:
-            row_texts.append(text)
+        row_texts.append(text)
     return row_texts
 
 

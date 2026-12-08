@@ -104,3 +104,11 @@ class TestJointOptimizer:
         assert sample_plan is not None
         assert sample_plan.is_distribution_locked(1)
         assert sample_plan.diagnostics_by_dimension["stress"].anchor_direction == "left"
+
+
+def test_build_integer_quotas_handles_large_finite_weights_without_overflow() -> None:
+    from surveycore.core.psychometrics.joint_optimizer import _build_integer_quotas
+
+    quotas = _build_integer_quotas([1e308, 1e308, 0.0], 10)
+    assert quotas == [5, 5, 0]
+    assert sum(quotas) == 10

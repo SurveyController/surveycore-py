@@ -288,21 +288,29 @@ def _build_integer_quotas(target_probabilities: List[float], sample_count: int) 
     quotas = [int(math.floor(value)) for value in raw_targets]
     remainders = [raw_targets[idx] - quotas[idx] for idx in range(len(raw_targets))]
     remaining = sample_count - sum(quotas)
-    if remaining > 0:
+    if remaining > 0 and normalized:
+        candidates = [idx for idx, value in enumerate(normalized) if value > 0.0]
+        if not candidates:
+            candidates = list(range(len(normalized)))
         ranked = sorted(
-            range(len(normalized)),
+            candidates,
             key=lambda idx: (remainders[idx], normalized[idx], -idx),
             reverse=True,
         )
-        for idx in ranked[:remaining]:
-            quotas[idx] += 1
-    elif remaining < 0:
+        for step in range(remaining):
+            quotas[ranked[step % len(ranked)]] += 1
+    elif remaining < 0 and normalized:
         ranked = sorted(
             range(len(normalized)),
             key=lambda idx: (remainders[idx], normalized[idx], -idx),
         )
-        for idx in ranked[:abs(remaining)]:
-            quotas[idx] = max(0, quotas[idx] - 1)
+        to_remove = abs(remaining)
+        for idx in ranked:
+            if to_remove <= 0:
+                break
+            if quotas[idx] > 0:
+                quotas[idx] -= 1
+                to_remove -= 1
     return quotas
 
 

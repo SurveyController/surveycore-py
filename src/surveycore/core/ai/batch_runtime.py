@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, Iterable
 
 from .runtime import (
@@ -12,6 +13,7 @@ from .runtime import (
 
 async def prefill_free_ai_answers_for_questions(questions: Iterable[Any], actions: Iterable[Any], ctx: Any, *, thread_name: str = "") -> None:
     del questions
+    collected: dict[int, tuple[str, ...]] = {}
     for action in actions:
         if not any(is_free_ai_text_placeholder(item) for item in tuple(getattr(action, "text_values", ()) or ())):
             continue
@@ -19,8 +21,13 @@ async def prefill_free_ai_answers_for_questions(questions: Iterable[Any], action
         if question is None:
             continue
         answer = await agenerate_ai_answer(str(getattr(question, "title", "")), question_type="multi_fill_blank" if len(action.text_values) > 1 else "fill_blank", blank_count=len(action.text_values), question_number=action.question_num, ctx=ctx)
-        values = tuple(answer if isinstance(answer, list) else [answer])
-        ctx.set_free_ai_prefill_answers(thread_name, {int(action.question_num): values})
+        if isinstance(answer, Sequence) and not isinstance(answer, (str, bytes, bytearray)):
+            values = tuple(answer)
+        else:
+            values = (str(answer),)
+        collected[int(action.question_num)] = values
+    if collected:
+        ctx.set_free_ai_prefill_answers(thread_name, collected)
 
 
 def assert_no_free_ai_placeholders_in_actions(actions: Iterable[Any], *, provider_label: str = "问卷") -> None:
