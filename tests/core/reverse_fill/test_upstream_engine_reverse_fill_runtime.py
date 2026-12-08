@@ -208,3 +208,33 @@ class TestReverseFillRuntimeState:
 
         with pytest.raises(RuntimeError, match="broken source"):
             resolve_current_reverse_fill_answer(BrokenSource(), 1)
+
+    def test_create_runtime_rejects_duplicate_data_row_numbers(self) -> None:
+        spec = ReverseFillSpec(
+            source_path="demo.xlsx",
+            selected_format="wjx_sequence",
+            detected_format="wjx_sequence",
+            start_row=1,
+            total_samples=2,
+            available_samples=2,
+            target_num=2,
+            samples=[
+                ReverseFillSampleRow(data_row_number=1, worksheet_row_number=2, answers={}),
+                ReverseFillSampleRow(data_row_number=1, worksheet_row_number=3, answers={}),
+            ],
+        )
+        with pytest.raises(ValueError, match="行号重复"):
+            runtime.create_reverse_fill_runtime_state(spec)
+
+    def test_acquire_sample_enforces_target_limit(self) -> None:
+        spec = self._build_state().config.reverse_fill_spec
+        pool = runtime.create_reverse_fill_runtime_state(spec)
+        assert pool is not None
+
+        first = runtime.acquire_sample(pool, "Worker-1", target=1)
+        assert first.status == "acquired"
+        second = runtime.acquire_sample(pool, "Worker-2", target=1)
+        assert second.status == "waiting"
+        assert runtime.commit_sample(pool, "Worker-1") == 1
+        third = runtime.acquire_sample(pool, "Worker-2", target=1)
+        assert third.status == "exhausted"

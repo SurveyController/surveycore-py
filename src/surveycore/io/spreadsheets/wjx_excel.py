@@ -30,7 +30,7 @@ def _detect_wjx_export_format(question_columns: Dict[int, List[ReverseFillColumn
         if any(_SEQUENCE_SUFFIX_RE.search(column.suffix) for column in columns):
             return REVERSE_FILL_FORMAT_WJX_SEQUENCE
 
-    for row in raw_rows[:5]:
+    for row in raw_rows:
         for columns in question_columns.values():
             for column in columns:
                 value = row.values_by_column[column.column_index]

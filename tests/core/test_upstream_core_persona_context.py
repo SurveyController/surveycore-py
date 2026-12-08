@@ -72,3 +72,14 @@ class TestPersonaContext:
         patch_attrs((context, "get_current_persona", lambda: None))
 
         assert context.build_ai_context_prompt() == ""
+
+    def test_copied_context_isolates_recorded_answers(self) -> None:
+        from contextvars import copy_context
+
+        context.reset_context()
+        context.record_answer(1, "single", selected_indices=[0])
+        child = copy_context()
+        child.run(context.record_answer, 7, "single", [2])
+
+        assert 7 not in context.get_answered()
+        assert 7 in child.run(context.get_answered)

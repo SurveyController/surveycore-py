@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 from dataclasses import fields
 from typing import Any
@@ -69,7 +70,10 @@ def serialize_config(config: RunConfig) -> dict[str, Any]:
     return {
         "schema_version": SCHEMA_VERSION,
         "url": str(config.url),
-        "questions": [{key: getattr(item, key) for key in sorted(_QUESTION_FIELDS)} for item in config.questions],
+        "questions": [
+            {key: copy.deepcopy(getattr(item, key)) for key in sorted(_QUESTION_FIELDS)}
+            for item in config.questions
+        ],
         "target": int(config.target),
         "concurrency": int(config.concurrency),
         "provider": config.provider,
@@ -80,7 +84,7 @@ def serialize_config(config: RunConfig) -> dict[str, Any]:
         "user_agent_ratios": dict(config.user_agent_ratios),
         "reliability_mode": bool(config.reliability_mode),
         "target_alpha": float(config.target_alpha),
-        "answer_rules": list(config.answer_rules),
+        "answer_rules": copy.deepcopy(list(config.answer_rules)),
     }
 
 
@@ -88,7 +92,7 @@ def deserialize_config(payload: Any) -> RunConfig:
     if not isinstance(payload, dict):
         raise ConfigError("配置顶层必须是对象")
     version = payload.get("schema_version")
-    if version != SCHEMA_VERSION:
+    if type(version) is not int or version != SCHEMA_VERSION:
         raise ConfigError(f"不支持的配置 schema 版本：{version!r}")
     _reject_unknown(payload, {"schema_version", *_RUN_FIELDS}, "配置")
     raw_questions = payload.get("questions", [])

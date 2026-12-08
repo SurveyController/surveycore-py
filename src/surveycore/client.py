@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import random
 import time
 from collections.abc import AsyncGenerator
@@ -86,7 +87,7 @@ def _parse_answer_datetime_window_ms(window: tuple[str, str]) -> tuple[int, int]
 
 def _question_from_meta(item: SurveyQuestionMeta) -> SurveyQuestion:
     def dicts(value: list[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
-        return tuple(dict(entry) for entry in list(value or []) if isinstance(entry, dict))
+        return tuple(copy.deepcopy(entry) for entry in list(value or []) if isinstance(entry, dict))
 
     return SurveyQuestion(
         num=int(item.num or 0),
@@ -119,7 +120,7 @@ def _question_from_meta(item: SurveyQuestionMeta) -> SurveyQuestion:
         multi_min_limit=item.multi_min_limit,
         multi_max_limit=item.multi_max_limit,
         provider_type=str(item.provider_type or ""),
-        provider_page_raw=item.provider_page_raw,
+        provider_page_raw=copy.deepcopy(item.provider_page_raw),
         is_text_like=bool(item.is_text_like),
         is_location=bool(item.is_location),
         is_description=bool(item.is_description),

@@ -41,3 +41,33 @@ def test_question_provider_fields_are_normalized_without_mutating_input() -> Non
     assert normalized["provider"] == "qq"
     assert normalized["provider_question_id"] == "12"
     assert normalized["unsupported"] is True
+
+
+def test_provider_question_key_escapes_colon_without_collision() -> None:
+    first = make_provider_question_key("qq", "a:b", "c")
+    second = make_provider_question_key("qq", "a", "b:c")
+    assert first != second
+    assert make_provider_question_key("qq", "a", "b") == "qq:a:b"
+
+
+def test_runtime_state_store_isolates_equal_frozen_dataclass_drivers() -> None:
+    from dataclasses import dataclass
+
+    from surveycore.providers.runtime_state import ProviderRuntimeStateStore
+
+    @dataclass(frozen=True)
+    class _Driver:
+        name: str
+
+    store: ProviderRuntimeStateStore[dict[str, int]] = ProviderRuntimeStateStore("wjx", dict)
+    first = _Driver("same")
+    second = _Driver("same")
+    assert first == second
+    assert first is not second
+
+    first_state = store.get_or_create(first)
+    second_state = store.get_or_create(second)
+    assert first_state is not second_state
+    first_state["x"] = 1
+    assert second_state == {}
+    assert store.snapshot_size() == 2

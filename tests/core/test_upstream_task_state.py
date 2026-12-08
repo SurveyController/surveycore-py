@@ -152,3 +152,34 @@ class TestExecutionState:
         other = state.acquire_reverse_fill_sample("Worker-2")
         assert other.status == "waiting"
         assert state.commit_reverse_fill_sample("Worker-1") == 2
+
+    def test_distribution_stats_preserve_total_equal_sum_counts_across_width_changes(self) -> None:
+        state = ExecutionState()
+        state.append_pending_distribution_choice("k", 1, 2, "Worker-1")
+        assert state.commit_pending_distribution("Worker-1") == 1
+        state.append_pending_distribution_choice("k", 0, 1, "Worker-1")
+        assert state.commit_pending_distribution("Worker-1") == 1
+
+        total_wide, counts_wide = state.snapshot_distribution_stats("k", 2)
+        assert total_wide == 2
+        assert counts_wide == [1, 1]
+        assert total_wide == sum(counts_wide)
+
+        total_narrow, counts_narrow = state.snapshot_distribution_stats("k", 1)
+        assert counts_narrow == [1]
+        assert total_narrow == sum(counts_narrow)
+
+    def test_joint_sample_reservation_and_exhaustion_handle_shrinking_quota(self) -> None:
+        state = ExecutionState()
+        assert state.reserve_joint_sample(2, thread_name="A") == 0
+        assert state.reserve_joint_sample(2, thread_name="B") == 1
+
+        assert state.reserve_joint_sample(1, thread_name="B") is None
+        assert state.peek_reserved_joint_sample("B") is None
+        assert state.release_joint_sample("A") == 0
+        assert state.reserve_joint_sample(1, thread_name="C") == 0
+
+        state.joint_committed_sample_indexes.add(1)
+        assert not state.is_joint_sample_quota_exhausted(1)
+        assert state.commit_joint_sample("C") == 0
+        assert state.is_joint_sample_quota_exhausted(1)

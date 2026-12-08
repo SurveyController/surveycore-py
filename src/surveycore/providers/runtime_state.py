@@ -22,7 +22,8 @@ class ProviderRuntimeStateStore(Generic[StateT]):
         self.provider = normalize_survey_provider(provider, default=SURVEY_PROVIDER_WJX)
         self._factory = factory
         self._lock = threading.RLock()
-        self._states: "weakref.WeakKeyDictionary[object, StateT]" = weakref.WeakKeyDictionary()
+        self._states: Dict[int, tuple[weakref.ref[Any], StateT]] = {}
+        self._finalizers: Dict[int, weakref.finalize] = {}
         self._fallback_states: Dict[int, StateT] = {}
 
     @staticmethod
@@ -37,20 +38,34 @@ class ProviderRuntimeStateStore(Generic[StateT]):
             return False
         return True
 
+    def _cleanup_identity(self, identity: int, ref: weakref.ref[Any]) -> None:
+        with self._lock:
+            entry = self._states.get(identity)
+            if entry is not None and entry[0] is ref:
+                self._states.pop(identity, None)
+                self._finalizers.pop(identity, None)
+
     def get_or_create(self, driver: Any) -> StateT:
         if driver is None:
             raise ValueError("driver 不能为空")
         key = cast(object, driver)
+        identity = self._driver_identity(key)
         with self._lock:
             if self._supports_weakref(key):
-                existing = self._states.get(key)
-                if existing is not None:
-                    return existing
+                entry = self._states.get(identity)
+                if entry is not None and entry[0]() is key:
+                    return entry[1]
+                old_finalizer = self._finalizers.pop(identity, None)
+                if old_finalizer is not None:
+                    old_finalizer.detach()
                 state = self._factory()
-                self._states[key] = state
+                ref = weakref.ref(key)
+                self._states[identity] = (ref, state)
+                self._finalizers[identity] = weakref.finalize(
+                    key, self._cleanup_identity, identity, ref
+                )
                 return state
 
-            identity = self._driver_identity(key)
             existing = self._fallback_states.get(identity)
             if existing is not None:
                 return existing
@@ -62,23 +77,39 @@ class ProviderRuntimeStateStore(Generic[StateT]):
         if driver is None:
             return None
         key = cast(object, driver)
+        identity = self._driver_identity(key)
         with self._lock:
             if self._supports_weakref(key):
-                return self._states.get(key)
-            return self._fallback_states.get(self._driver_identity(key))
+                entry = self._states.get(identity)
+                if entry is not None and entry[0]() is key:
+                    return entry[1]
+                return None
+            return self._fallback_states.get(identity)
 
     def clear(self, driver: Any) -> None:
         if driver is None:
             return
         key = cast(object, driver)
+        identity = self._driver_identity(key)
         with self._lock:
             if self._supports_weakref(key):
-                self._states.pop(key, None)
+                entry = self._states.get(identity)
+                if entry is not None and entry[0]() is key:
+                    self._states.pop(identity, None)
+                    finalizer = self._finalizers.pop(identity, None)
+                    if finalizer is not None:
+                        finalizer.detach()
                 return
-            self._fallback_states.pop(self._driver_identity(key), None)
+            self._fallback_states.pop(identity, None)
 
     def snapshot_size(self) -> int:
         with self._lock:
+            stale = [identity for identity, (ref, _state) in self._states.items() if ref() is None]
+            for identity in stale:
+                self._states.pop(identity, None)
+                finalizer = self._finalizers.pop(identity, None)
+                if finalizer is not None:
+                    finalizer.detach()
             return len(self._states) + len(self._fallback_states)
 
 

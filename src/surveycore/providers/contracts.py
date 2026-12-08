@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, Optional, overload
 
@@ -149,7 +150,7 @@ def _normalize_dict_list(raw: Any) -> List[Dict[str, Any]]:
     for item in raw:
         normalized = _survey_question_input_to_dict(item)
         if normalized is not None:
-            items.append(normalized)
+            items.append(copy.deepcopy(normalized))
     return items
 
 
@@ -280,7 +281,7 @@ def survey_question_meta_to_dict(question: SurveyQuestionMeta) -> Dict[str, Any]
         "provider_question_id": str(question.provider_question_id or "").strip(),
         "provider_page_id": str(question.provider_page_id or "").strip(),
         "provider_type": str(question.provider_type or "").strip(),
-        "provider_page_raw": question.provider_page_raw,
+        "provider_page_raw": copy.deepcopy(question.provider_page_raw),
         "unsupported": bool(question.unsupported),
         "unsupported_reason": str(question.unsupported_reason or "").strip(),
         "required": bool(question.required),
@@ -310,7 +311,9 @@ def _normalize_question(question: SurveyQuestionInput, provider: str, index: int
     else:
         fillable_options = []
     attached_option_selects = normalized.get("attached_option_selects")
-    if not isinstance(attached_option_selects, list):
+    if isinstance(attached_option_selects, list):
+        attached_option_selects = copy.deepcopy(attached_option_selects)
+    else:
         attached_option_selects = []
 
     provider_type = str(normalized.get("provider_type") or normalized.get("type_code") or "").strip()
@@ -367,7 +370,7 @@ def _normalize_question(question: SurveyQuestionInput, provider: str, index: int
         provider_question_id=str(normalized.get("provider_question_id") or question_number).strip(),
         provider_page_id=str(normalized.get("provider_page_id") or page_number).strip(),
         provider_type=provider_type,
-        provider_page_raw=normalized.get("provider_page_raw"),
+        provider_page_raw=copy.deepcopy(normalized.get("provider_page_raw")),
         unsupported=unsupported,
         unsupported_reason=unsupported_reason,
         required=bool(normalized.get("required")),

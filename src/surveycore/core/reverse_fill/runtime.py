@@ -21,6 +21,8 @@ def create_reverse_fill_runtime_state(spec: ReverseFillSpec | None) -> ReverseFi
         return None
     runtime = ReverseFillRuntimeState(spec=spec)
     for sample in spec.samples:
+        if sample.data_row_number in runtime.samples_by_row_number:
+            raise ValueError(f"反填样本行号重复：{sample.data_row_number}")
         runtime.samples_by_row_number[sample.data_row_number] = sample
         runtime.queued_row_numbers.append(sample.data_row_number)
     return runtime
@@ -49,6 +51,11 @@ def acquire_sample(
                 sample=runtime.samples_by_row_number[existing],
                 message="already_reserved",
             )
+        completed_total = max(completed, len(runtime.committed_row_numbers))
+        if target > 0 and completed_total >= target:
+            return ReverseFillAcquireResult(status="exhausted", message="reverse_fill_completed")
+        if target > 0 and completed_total + len(runtime.reserved_row_by_thread) >= target:
+            return ReverseFillAcquireResult(status="waiting", message="reverse_fill_waiting")
         if runtime.queued_row_numbers:
             row = runtime.queued_row_numbers.popleft()
             runtime._reservation_seq += 1

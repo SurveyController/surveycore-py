@@ -124,3 +124,18 @@ class TestWjxExcelExport:
             load_wjx_excel_export(str(path), preferred_format=REVERSE_FILL_FORMAT_AUTO)
 
         workbook.close.assert_called_once_with()
+
+    def test_detect_format_is_invariant_under_row_reordering(self, tmp_path: Path) -> None:
+        late_numeric = _write_workbook(
+            tmp_path / "late.xlsx",
+            [["1、满意度"], ["A"], ["A"], ["A"], ["A"], ["A"], [3]],
+        )
+        early_numeric = _write_workbook(
+            tmp_path / "early.xlsx",
+            [["1、满意度"], [3], ["A"], ["A"], ["A"], ["A"], ["A"]],
+        )
+
+        late_export = load_wjx_excel_export(str(late_numeric))
+        early_export = load_wjx_excel_export(str(early_numeric))
+        assert late_export.detected_format == REVERSE_FILL_FORMAT_WJX_SCORE
+        assert early_export.detected_format == REVERSE_FILL_FORMAT_WJX_SCORE

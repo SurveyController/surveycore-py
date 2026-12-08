@@ -40,27 +40,37 @@ def record_answer(
     text_answer: str = "",
     row_index: Optional[int] = None,
 ) -> None:
-    
-    ctx = _answered.get()
-    if ctx is None:
-        ctx = {}
-        _answered.set(ctx)
+    existing = _answered.get()
+    ctx = dict(existing) if existing is not None else {}
     if row_index is not None:
-        
-        if question_num not in ctx:
-            ctx[question_num] = AnsweredQuestion(
+        current = ctx.get(question_num)
+        if current is None:
+            updated = AnsweredQuestion(
                 question_num=question_num,
                 question_type=question_type,
+                row_answers={row_index: list(selected_indices or [])},
             )
-        ctx[question_num].row_answers[row_index] = selected_indices or []
+        else:
+            updated_rows = dict(current.row_answers)
+            updated_rows[row_index] = list(selected_indices or [])
+            updated = AnsweredQuestion(
+                question_num=current.question_num,
+                question_type=current.question_type,
+                selected_indices=list(current.selected_indices),
+                selected_texts=list(current.selected_texts),
+                text_answer=current.text_answer,
+                row_answers=updated_rows,
+            )
+        ctx[question_num] = updated
     else:
         ctx[question_num] = AnsweredQuestion(
             question_num=question_num,
             question_type=question_type,
-            selected_indices=selected_indices or [],
-            selected_texts=selected_texts or [],
+            selected_indices=list(selected_indices or []),
+            selected_texts=list(selected_texts or []),
             text_answer=text_answer,
         )
+    _answered.set(ctx)
 
 
 def get_answered() -> Dict[int, AnsweredQuestion]:

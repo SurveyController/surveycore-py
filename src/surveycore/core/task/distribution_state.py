@@ -58,11 +58,11 @@ class DistributionRuntimeMixin:
     ) -> Tuple[int, List[int]]:
         with self.lock:
             bucket = self.distribution_runtime_stats.get(str(stat_key or "")) or {}
-            total = max(0, int(bucket.get("total") or 0)) if isinstance(bucket, dict) else 0
             counts = self._normalize_distribution_counts(
                 bucket.get("counts") if isinstance(bucket, dict) else None,
                 option_count,
             )
+            total = sum(counts)
         return total, counts
 
     def reset_pending_distribution(self: "_DistributionRuntimeHost", thread_name: Optional[str] = None) -> None:
@@ -99,14 +99,15 @@ class DistributionRuntimeMixin:
                 if option_count <= 0 or option_index < 0 or option_index >= option_count:
                     continue
                 bucket = self.distribution_runtime_stats.get(stat_key) or {}
-                total = max(0, int(bucket.get("total") or 0)) if isinstance(bucket, dict) else 0
+                raw_counts = bucket.get("counts") if isinstance(bucket, dict) else None
+                existing_width = len(raw_counts) if isinstance(raw_counts, list) else 0
                 counts = self._normalize_distribution_counts(
-                    bucket.get("counts") if isinstance(bucket, dict) else None,
-                    option_count,
+                    raw_counts,
+                    max(existing_width, option_count),
                 )
                 counts[option_index] += 1
                 self.distribution_runtime_stats[stat_key] = {
-                    "total": total + 1,
+                    "total": sum(counts),
                     "counts": counts,
                 }
                 committed += 1
@@ -133,7 +134,11 @@ class DistributionRuntimeMixin:
         with self.lock:
             existing = self.joint_reserved_sample_by_thread.get(key)
             if existing is not None:
-                return int(existing)
+                if 0 <= int(existing) < total:
+                    return int(existing)
+                self.joint_reserved_sample_by_thread.pop(key, None)
+                self.joint_reserved_sample_started_at_by_thread.pop(key, None)
+                self.joint_answering_threads.discard(key)
             reserved_values = set(self.joint_reserved_sample_by_thread.values())
             for sample_index in range(total):
                 if sample_index in reserved_values or sample_index in self.joint_committed_sample_indexes:
@@ -201,7 +206,7 @@ class DistributionRuntimeMixin:
         if total <= 0:
             return False
         with self.lock:
-            return len(self.joint_committed_sample_indexes) >= total
+            return all(sample_index in self.joint_committed_sample_indexes for sample_index in range(total))
 
     def release_joint_sample(
         self: "_DistributionRuntimeHost",

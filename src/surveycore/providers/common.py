@@ -141,6 +141,10 @@ def ensure_questions_provider_fields(
     return normalized_items
 
 
+def _escape_key_segment(value: str) -> str:
+    return value.replace("%", "%25").replace(":", "%3A")
+
+
 def make_provider_question_key(
     provider: Any,
     provider_page_id: Any,
@@ -151,7 +155,7 @@ def make_provider_question_key(
     question_id = str(provider_question_id or "").strip()
     if not page_id or not question_id:
         return ""
-    return f"{normalized_provider}:{page_id}:{question_id}"
+    return f"{normalized_provider}:{_escape_key_segment(page_id)}:{_escape_key_segment(question_id)}"
 
 
 __all__ = [

@@ -135,3 +135,12 @@ async def test_excel_row_reaches_wjx_submission_payload(tmp_path: Path) -> None:
     assert action is not None
     assert _submitdata_from_actions([action]) == "1$3"
     assert state.commit_reverse_fill_sample("slot") == 1
+
+
+def test_build_reverse_fill_action_normalizes_question_type_whitespace_and_case() -> None:
+    question = SurveyQuestionMeta(num=1, title="单选", options=2, option_texts=["甲", "乙"])
+    answer = ReverseFillAnswer(question_num=1, kind="choice", choice_index=0)
+    action = build_reverse_fill_action(answer, question, " SINGLE ")
+    assert action.kind == "choice"
+    assert action.selected_indices == (0,)
+    assert action.record_type == "single"

@@ -71,3 +71,25 @@ async def test_scheduler_release_before_wait_does_not_lose_wakeup() -> None:
         assert reacquired == token
     finally:
         await scheduler.close()
+
+
+async def test_scheduler_ignores_duplicate_release_of_same_token() -> None:
+    scheduler = AsyncScheduler(concurrency=1)
+    try:
+        token = await scheduler.acquire()
+        assert token == 0
+
+        await scheduler.release(token, requeue=True)
+        await scheduler.release(token, requeue=True)
+
+        first = await asyncio.wait_for(scheduler.acquire(), timeout=1.0)
+        assert first == 0
+
+        waiter = asyncio.create_task(scheduler.acquire())
+        await asyncio.sleep(0.03)
+        assert not waiter.done()
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+    finally:
+        await scheduler.close()

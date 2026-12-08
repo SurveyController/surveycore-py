@@ -4,8 +4,13 @@ import logging
 from contextlib import contextmanager
 from typing import Any, Dict, Generator, List, Optional
 
-from surveycore.core.persona.context import reset_context as _reset_answer_context
-from surveycore.core.persona.generator import generate_persona, reset_persona, set_current_persona
+from surveycore.core.persona.context import _answered, reset_context as _reset_answer_context
+from surveycore.core.persona.generator import (
+    generate_persona,
+    get_current_persona,
+    reset_persona,
+    set_current_persona,
+)
 from surveycore.core.psychometrics import (
     CombinedPsychometricPlan,
     build_dimension_psychometric_plan,
@@ -14,8 +19,8 @@ from surveycore.core.psychometrics import (
 )
 from surveycore.core.psychometrics.psychometric import normalize_target_alpha
 from surveycore.core.questions.config import GLOBAL_RELIABILITY_DIMENSION
-from surveycore.core.questions.consistency import reset_consistency_context
-from surveycore.core.questions.tendency import reset_tendency
+from surveycore.core.questions.consistency import _answer_rules, reset_consistency_context
+from surveycore.core.questions.tendency import _dimension_bases, reset_tendency
 from surveycore.core.task import ExecutionConfig, ExecutionState
 
 
@@ -69,6 +74,10 @@ def provider_run_context(
     psycho_plan: Optional[Any] = None,
 ) -> Generator[Optional[Any], None, None]:
     
+    previous_persona = get_current_persona()
+    previous_answered = _answered.get()
+    previous_tendency = _dimension_bases.get()
+    previous_rules = _answer_rules.get()
     persona = generate_persona()
     set_current_persona(persona)
     _reset_answer_context()
@@ -142,7 +151,13 @@ def provider_run_context(
     try:
         yield resolved_plan
     finally:
-        reset_persona()
+        if previous_persona is None:
+            reset_persona()
+        else:
+            set_current_persona(previous_persona)
+        _answered.set(previous_answered)
+        _dimension_bases.set(previous_tendency)
+        _answer_rules.set(previous_rules)
 __all__ = [
     "build_psychometric_plan_for_run",
     "ensure_joint_psychometric_answer_plan",

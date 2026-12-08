@@ -15,6 +15,10 @@ def choose_weighted(weights: Sequence[float], *, rng: random.Random | None = Non
 
 def limit_multiple_selection(indices: Sequence[int], *, minimum: int = 1, maximum: int | None = None) -> tuple[int, ...]:
     """Normalize multiple-choice selections to a bounded, duplicate-free tuple."""
+    if minimum < 0:
+        raise ValueError("多选最小选择数不能小于 0")
+    if maximum is not None and maximum < minimum:
+        raise ValueError("多选最大选择数不能小于最小选择数")
     unique = tuple(dict.fromkeys(int(index) for index in indices))
     if len(unique) < minimum:
         raise ValueError("多选答案少于最小选择数")

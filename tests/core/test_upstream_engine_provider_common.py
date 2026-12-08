@@ -178,3 +178,21 @@ class TestProviderCommon:
             assert resolved is fallback_plan
         info_call = info_mock.call_args_list[-1]
         assert "全局未分组问卷" in info_call.args[-1]
+
+    def test_nested_provider_run_context_restores_outer_persona_and_answers(self) -> None:
+        from surveycore.core.persona.context import get_answered, record_answer
+        from surveycore.core.persona.generator import get_current_persona
+
+        config = ExecutionConfig()
+        with provider_run_context(config, psycho_plan="outer"):
+            outer_persona = get_current_persona()
+            assert outer_persona is not None
+            record_answer(1, "single", selected_indices=[0])
+            with provider_run_context(config, psycho_plan="inner"):
+                inner_persona = get_current_persona()
+                assert inner_persona is not None
+                assert get_answered() == {}
+                record_answer(2, "single", selected_indices=[1])
+            assert get_current_persona() is outer_persona
+            assert set(get_answered().keys()) == {1}
+        assert get_current_persona() is None

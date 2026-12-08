@@ -23,6 +23,7 @@ class AsyncScheduler:
         self._concurrency = max(1, int(concurrency or 1))
         self._ready: deque[int] = deque()
         self._delayed: list[_ScheduledToken] = []
+        self._in_flight: set[int] = set()
         self._order = itertools.count()
         self._condition = asyncio.Condition()
         self._closed = False
@@ -41,23 +42,27 @@ class AsyncScheduler:
                 if self._closed:
                     return None
                 if self._ready:
-                    return self._ready.popleft()
+                    token_id = self._ready.popleft()
+                    self._in_flight.add(token_id)
+                    return token_id
                 await self._condition.wait()
 
     async def release(self, token_id: int, *, requeue: bool, delay_seconds: float = 0.0) -> None:
-        if not requeue:
-            return
+        tid = int(token_id)
         delay = max(0.0, float(delay_seconds or 0.0))
         async with self._condition:
-            if self._closed:
+            if tid not in self._in_flight:
+                return
+            self._in_flight.discard(tid)
+            if not requeue or self._closed:
                 return
             if delay <= 0:
-                self._ready.append(int(token_id))
+                self._ready.append(tid)
                 self._condition.notify_all()
                 return
             heapq.heappush(
                 self._delayed,
-                _ScheduledToken(time.monotonic() + delay, next(self._order), int(token_id)),
+                _ScheduledToken(time.monotonic() + delay, next(self._order), tid),
             )
             self._condition.notify_all()
 
