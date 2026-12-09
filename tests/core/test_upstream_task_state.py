@@ -124,10 +124,21 @@ class TestExecutionState:
         allow_release = threading.Event()
         original_release = state.release_reverse_fill_sample
 
-        def intercepted_release(*args: object, **kwargs: object) -> int | None:
+        def intercepted_release(
+            thread_name: str | None = None,
+            *,
+            requeue: bool = True,
+            expected_row: int | None = None,
+            expected_token: int | None = None,
+        ) -> int | None:
             entered_release.set()
             assert allow_release.wait(timeout=2.0)
-            return original_release(*args, **kwargs)
+            return original_release(
+                thread_name,
+                requeue=requeue,
+                expected_row=expected_row,
+                expected_token=expected_token,
+            )
 
         state.release_reverse_fill_sample = intercepted_release
 
@@ -184,12 +195,16 @@ class TestExecutionState:
         assert state.commit_joint_sample("C") == 0
         assert state.is_joint_sample_quota_exhausted(1)
 
-    def test_expire_stale_joint_reservation_invokes_legacy_hook_when_reverse_fill_disabled(self) -> None:
+    def test_expire_stale_joint_reservation_invokes_legacy_hook_when_reverse_fill_disabled(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         state = ExecutionState()
         released: list[tuple[str, bool]] = []
-        state.release_reverse_fill_sample = lambda thread_name, *, requeue=True: (
+
+        def legacy_release(thread_name: str, *, requeue: bool = True) -> None:
             released.append((thread_name, requeue))
-        )
+
+        monkeypatch.setattr(state, "release_reverse_fill_sample", legacy_release)
         assert state.reserve_joint_sample(2, thread_name="Worker-1") == 0
         state.joint_reserved_sample_started_at_by_thread["Worker-1"] -= 10.0
 

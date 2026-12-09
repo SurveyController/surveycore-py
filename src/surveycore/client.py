@@ -40,7 +40,6 @@ from .providers.registry import fill_survey_http, parse_survey
 from .runtime import completed_results
 from .transport import require_async_client
 
-
 _DATETIME_WINDOW_FALLBACK_FORMATS = (
     "%Y-%m-%d %H:%M:%S",
     "%Y-%m-%d %H:%M",

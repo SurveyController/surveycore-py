@@ -4,7 +4,8 @@ import logging
 from contextlib import contextmanager
 from typing import Any, Dict, Generator, List, Optional
 
-from surveycore.core.persona.context import _answered, reset_context as _reset_answer_context
+from surveycore.core.persona.context import _answered
+from surveycore.core.persona.context import reset_context as _reset_answer_context
 from surveycore.core.persona.generator import (
     generate_persona,
     get_current_persona,
