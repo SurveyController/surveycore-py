@@ -146,7 +146,7 @@ def validate_question_config(
         question_info = question_info_map.get(normalized_question_num)
         display_question_num = _display_question_num(question_num, question_info)
 
-        if question_type == "multiple":
+        if question_type == "multiple" and not entry.ai_enabled:
             weights = entry.custom_weights or entry.probabilities
             if not isinstance(weights, list):
                 errors.append(
@@ -178,7 +178,7 @@ def validate_question_config(
         configured_weights = entry.probabilities
         if str(entry.distribution_mode or "").strip().lower() == "custom" and entry.custom_weights not in (None, []):
             configured_weights = entry.custom_weights
-        if question_type in ("single", "dropdown", "scale", "score") and isinstance(configured_weights, list):
+        if not entry.ai_enabled and question_type in ("single", "dropdown", "scale", "score") and isinstance(configured_weights, list):
             if configured_weights and count_positive_weights(configured_weights) <= 0:
                 errors.append(
                     f"第 {display_question_num} 题（{question_type}）配置无效：\n"
@@ -186,7 +186,7 @@ def validate_question_config(
                     "  - 请至少将 1 个选项的配比设为大于 0"
                 )
 
-        if question_type == "matrix":
+        if question_type == "matrix" and not entry.ai_enabled:
             invalid_rows = find_all_zero_matrix_rows(configured_weights)
             if invalid_rows == [0]:
                 errors.append(

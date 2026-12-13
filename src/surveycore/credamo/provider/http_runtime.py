@@ -20,6 +20,8 @@ from surveycore.core.task import ExecutionConfig, ExecutionState
 from surveycore.core.user_agent import UserAgentProfile
 from surveycore.network.http import current_client
 from surveycore.providers.answering import AnswerAction
+from surveycore.providers.answering.ai import generate_indices
+from surveycore.providers.answering.builders import build_choice_action, build_multiple_action, build_text_action
 from surveycore.providers.answering.option_fill import option_fill_text_map
 from surveycore.providers.answering.recording import record_submission_action as _record_action
 from surveycore.providers.common import SURVEY_PROVIDER_CREDAMO, make_provider_question_key
@@ -440,6 +442,38 @@ async def _build_actions(
             choices = _as_mapping_list(raw_by_num[question.num].get("choices"))
             forced = _forced_index_from_config(config, question.num, choices)
             question = replace(question, forced_option_index=forced)
+        if (
+            entry_type in {"text", "multi_text"}
+            and config_index < len(config.text_ai_flags)
+            and config.text_ai_flags[config_index]
+        ):
+            action = await build_text_action(
+                question, config_index, ctx, provider="credamo", thread_name="", allow_ai_placeholder=False,
+            )
+            return replace(action, root_index=question.num - 1, kind=entry_type)
+        if question.num in config.ai_question_nums:
+            root_index = question.num - 1
+            if entry_type in {"single", "dropdown", "multiple"}:
+                if entry_type == "multiple":
+                    action = await build_multiple_action(
+                        None, question, config_index, ctx, provider="credamo",
+                        thread_name="", allow_ai_placeholder=False,
+                    )
+                else:
+                    action = await build_choice_action(
+                        None, question, config_index, ctx, provider="credamo", entry_type=entry_type,
+                        psycho_plan=psycho_plan, thread_name="", allow_ai_placeholder=False,
+                    )
+                if action is None:
+                    raise ValueError(f"见数第{question.num}题缺少可选项")
+                return replace(action, root_index=root_index, kind="select" if entry_type == "dropdown" else entry_type)
+            indices = await generate_indices(question, entry_type, ctx, question.option_texts)
+            if entry_type == "matrix":
+                return AnswerAction(root_index=root_index, question_num=question.num, kind="matrix", matrix_indices=indices)
+            return AnswerAction(
+                root_index=root_index, question_num=question.num,
+                kind="order" if entry_type == "order" else "scale", selected_indices=indices,
+            )
         return build_answer_action(
             root_index=int(getattr(question, "num", 0) or 0) - 1,
             question_num=int(getattr(question, "num", 0) or 0),

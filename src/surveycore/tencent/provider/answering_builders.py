@@ -4,6 +4,7 @@ from typing import Any, Optional
 
 from surveycore.core.task import ExecutionState
 from surveycore.providers.answering import AnswerAction
+from surveycore.providers.answering.ai import generate_indices
 from surveycore.providers.answering.builders import (
     build_choice_action,
     build_matrix_action,
@@ -90,6 +91,17 @@ async def build_answer_action(
         return await build_text_action(
             question, config_index, ctx, provider="qq",
             thread_name=thread_name, allow_ai_placeholder=allow_ai_placeholder,
+        )
+    if entry_type in {"scale", "score", "matrix"} and question.num in getattr(ctx.config, "ai_question_nums", ()):
+        indices = await generate_indices(question, entry_type, ctx, question.option_texts)
+        if entry_type == "matrix":
+            return AnswerAction(
+                question_num=question.num, question_id=question_id, kind="matrix",
+                record_type="matrix", matrix_indices=indices,
+            )
+        return AnswerAction(
+            question_num=question.num, question_id=question_id, kind="choice",
+            input_type="radio", record_type="score", selected_indices=indices, scalar_value=indices[0],
         )
     if entry_type in {"scale", "score"}:
         return await _build_qq_score_like_action(question, config_index, ctx, psycho_plan=psycho_plan)

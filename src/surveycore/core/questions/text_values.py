@@ -63,7 +63,7 @@ async def resolve_option_fill_text_from_config(
     )
 
     try:
-        answer = await agenerate_ai_answer(ai_prompt, question_type="fill_blank", ctx=ctx)
+        answer = await agenerate_ai_answer(ai_prompt, question_type="fill_blank", question_number=question_number, ctx=ctx)
     except AIRuntimeError as exc:
         raise AIRuntimeError(f"第{question_number}题附加填空 AI 生成失败：{exc}") from exc
     return str(answer).strip() or DEFAULT_FILL_TEXT
