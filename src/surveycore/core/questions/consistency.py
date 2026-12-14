@@ -5,7 +5,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from surveycore.core.persona.context import get_answered
+from surveycore.core.questions.answer_context import get_answered
 from surveycore.providers.contracts import SurveyQuestionMeta, ensure_survey_question_meta
 
 _CONDITION_MODES = {"selected", "not_selected"}

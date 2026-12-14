@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from surveycore.core.persona.context import record_answer
+from surveycore.core.questions.answer_context import record_answer
 from surveycore.core.questions.distribution import record_pending_distribution_choice
 from surveycore.core.task import ExecutionState
 

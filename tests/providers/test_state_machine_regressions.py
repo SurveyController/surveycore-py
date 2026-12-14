@@ -8,9 +8,8 @@ import pytest
 from surveycore import RunConfig, SubmissionResult, SurveyClient, SurveyDefinition
 from surveycore.core.engine.async_scheduler import AsyncScheduler
 from surveycore.core.engine.provider_common import provider_run_context
-from surveycore.core.persona.context import get_answered, record_answer
-from surveycore.core.persona.generator import get_current_persona
 from surveycore.core.questions import tendency
+from surveycore.core.questions.answer_context import get_answered, record_answer
 from surveycore.core.questions.consistency import apply_single_like_consistency
 from surveycore.core.questions.utils import OPTION_FILL_AI_TOKEN
 from surveycore.core.task import ExecutionConfig, ExecutionState
@@ -22,16 +21,14 @@ from surveycore.wjx.provider import http_runtime as wjx_http
 
 
 @pytest.mark.asyncio
-async def test_overlapping_runs_keep_persona_answers_rules_and_tendencies_separate(
+async def test_overlapping_runs_keep_answers_rules_and_tendencies_separate(
     monkeypatch,
 ) -> None:
     entered = [asyncio.Event(), asyncio.Event()]
     resume = [asyncio.Event(), asyncio.Event()]
 
     def base_ratio(*_args):
-        persona = get_current_persona()
-        assert persona is not None
-        return persona.satisfaction_tendency
+        return float(get_answered()[1].selected_indices[0])
 
     monkeypatch.setattr(tendency, "_generate_base_ratio", base_ratio)
     monkeypatch.setattr(tendency, "_apply_consistency", lambda base, *_args: base)
@@ -47,14 +44,10 @@ async def test_overlapping_runs_keep_persona_answers_rules_and_tendencies_separa
             "target_option_indices": [index],
         }])
         with provider_run_context(config, psycho_plan=object()):
-            persona = get_current_persona()
-            assert persona is not None
-            persona.satisfaction_tendency = float(index)
             record_answer(1, "single", selected_indices=[index])
             assert tendency.get_tendency_index(5, -1, dimension="shared") == index * 4
             entered[index].set()
             await resume[index].wait()
-            assert get_current_persona() is persona
             assert get_answered()[1].selected_indices == [index]
             assert apply_single_like_consistency([1, 1], 2) == (
                 [1.0, 0.0] if index == 0 else [0.0, 1.0]

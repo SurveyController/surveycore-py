@@ -12,7 +12,6 @@ from surveycore.core.ai.runtime import (
     build_free_ai_option_fill_placeholder,
     build_free_ai_text_placeholder,
 )
-from surveycore.core.persona.context import apply_persona_boost
 from surveycore.core.questions.consistency import (
     apply_matrix_row_consistency,
     apply_single_like_consistency,
@@ -112,8 +111,6 @@ async def build_choice_action(
         strict = is_strict_ratio_question(ctx, current)
         dimension = config.question_dimension_map.get(current)
         reliable = isinstance(dimension, str) and bool(str(dimension).strip())
-        if not strict:
-            probabilities = apply_persona_boost(option_texts, probabilities)
         if single and not reliable:
             probabilities = apply_single_like_consistency(probabilities, current)
         track_distribution = strict or reliable
@@ -354,8 +351,6 @@ async def build_multiple_action(
             probabilities.append(max(0.0, min(100.0, probability)))
         probabilities = (probabilities + [0.0] * max(0, option_count - len(probabilities)))[:option_count]
         strict = is_strict_ratio_question(ctx, current)
-        if not strict:
-            probabilities = [min(100.0, prob) for prob in apply_persona_boost(texts, probabilities)]
         for index in blocked + required:
             probabilities[index] = 0.0
         positive = [index for index, probability in enumerate(probabilities) if probability > 0]
