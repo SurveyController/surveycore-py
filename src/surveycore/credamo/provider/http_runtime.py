@@ -21,7 +21,11 @@ from surveycore.core.user_agent import UserAgentProfile
 from surveycore.network.http import current_client
 from surveycore.providers.answering import AnswerAction
 from surveycore.providers.answering.ai import generate_indices
-from surveycore.providers.answering.builders import build_choice_action, build_multiple_action, build_text_action
+from surveycore.providers.answering.builders import (
+    build_choice_action,
+    build_multiple_action,
+    build_text_action,
+)
 from surveycore.providers.answering.option_fill import option_fill_text_map
 from surveycore.providers.answering.recording import record_submission_action as _record_action
 from surveycore.providers.common import SURVEY_PROVIDER_CREDAMO, make_provider_question_key

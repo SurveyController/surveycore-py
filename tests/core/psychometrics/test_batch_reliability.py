@@ -38,7 +38,7 @@ def test_fixed_margins_and_raw_alpha(monkeypatch, bias, expected):
     columns, diag = make_plan(monkeypatch, [-1] * 6, bias)
     for col in columns:
         assert [col.count(i) for i in range(5)] == expected
-    actual = 6 / 5 * (1 - sum(map(variance, columns)) / variance(map(sum, zip(*columns))))
+    actual = 6 / 5 * (1 - sum(map(variance, columns)) / variance(map(sum, zip(*columns, strict=True))))
     assert diag.actual_alpha == pytest.approx(actual)
     assert abs(actual - 0.85) < 0.002
     assert diag.alpha_defined and not diag.degraded_for_ratio

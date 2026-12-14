@@ -49,7 +49,7 @@ def build_bias_target_probabilities(option_count: int, bias: str) -> List[float]
         raw = list(range(1, count + 1))
     else:
         raw = [min(i + 1, count - i) for i in range(count)]
-    return normalize_probability_list(raw)
+    return normalize_probability_list([float(weight) for weight in raw])
 
 
 def _resolve_choice_key(item: Any) -> str:

@@ -13,7 +13,10 @@ from typing import Any
 import httpx
 
 from ._question_metas import to_question_metas
-from .core.psychometrics.joint_optimizer import JointPsychometricSamplePlan, build_joint_psychometric_answer_plan
+from .core.psychometrics.joint_optimizer import (
+    JointPsychometricSamplePlan,
+    build_joint_psychometric_answer_plan,
+)
 from .core.questions.config import (
     QuestionEntry,
     build_default_question_entries,

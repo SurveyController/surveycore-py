@@ -342,12 +342,12 @@ def _fit_dimension(
         total = dispersion(totals)
         return k / (k - 1) * (1 - item_sum / total) if total else -math.inf
 
-    maximum = alpha([sum(row) for row in zip(*columns)]) if item_sum else None
+    maximum = alpha([sum(row) for row in zip(*columns, strict=True)]) if item_sum else None
     theta = [randn() for _ in range(sample_count)]
     order = sorted(range(sample_count), key=theta.__getitem__)
     best = [[0] * sample_count for _ in items]
-    for column, assigned in zip(columns, best):
-        for index, score in zip(order, column):
+    for column, assigned in zip(columns, best, strict=True):
+        for index, score in zip(order, column, strict=True):
             assigned[index] = score
     actual = maximum if maximum is not None else 0.0
     if actual > target + _ALPHA_TOLERANCE:
@@ -358,10 +358,10 @@ def _fit_dimension(
         for _ in range(14):
             totals = [0] * sample_count
             trial = []
-            for column, errors in zip(columns, noise):
-                scores = [(1 - mix) * t + mix * e for t, e in zip(theta, errors)]
+            for column, errors in zip(columns, noise, strict=True):
+                scores = [(1 - mix) * t + mix * e for t, e in zip(theta, errors, strict=True)]
                 assigned = [0] * sample_count
-                for index, score in zip(sorted(range(sample_count), key=scores.__getitem__), column):
+                for index, score in zip(sorted(range(sample_count), key=scores.__getitem__), column, strict=True):
                     assigned[index] = score
                     totals[index] += score
                 trial.append(assigned)
@@ -377,7 +377,7 @@ def _fit_dimension(
             mix = (low + high) / 2
 
     choices = {}
-    for item, column in zip(items, best):
+    for item, column in zip(items, best, strict=True):
         lookup = [item.choice_index_for_score(i) for i in range(item.option_count)]
         if item.choice_key in reversed_keys:
             lookup.reverse()
