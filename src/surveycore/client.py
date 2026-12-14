@@ -6,13 +6,14 @@ import random
 import time
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
 import httpx
 
 from ._question_metas import to_question_metas
+from .core.psychometrics.joint_optimizer import JointPsychometricSamplePlan, build_joint_psychometric_answer_plan
 from .core.questions.config import (
     QuestionEntry,
     build_default_question_entries,
@@ -137,6 +138,11 @@ def _question_from_meta(item: SurveyQuestionMeta) -> SurveyQuestion:
     )
 
 
+@dataclass(frozen=True)
+class _BatchRequest(SubmissionRequest):
+    plan: JointPsychometricSamplePlan | None = None
+
+
 class SurveyClient:
     """Async survey parser and HTTP submitter using a caller-owned client."""
 
@@ -238,6 +244,7 @@ class SurveyClient:
                     state,
                     stop_signal=asyncio.Event(),
                     thread_name="surveycore",
+                    psycho_plan=request.plan if isinstance(request, _BatchRequest) else None,
                     provider=provider,
                 )
         except Exception as exc:
@@ -246,12 +253,17 @@ class SurveyClient:
 
     async def run(self, config: RunConfig) -> AsyncGenerator[SubmissionResult, None]:
         survey = await self.parse(config.url)
+        batch = None
+        if config.reliability_mode and config.target > 1:
+            batch = build_joint_psychometric_answer_plan(self._execution_config(config, survey))
+
         async def attempt(index: int) -> SubmissionResult:
             if index > 1:
                 low, high = config.submit_interval
                 if high > 0:
                     await asyncio.sleep(random.uniform(low, high))
-            result = await self.submit(SubmissionRequest(config=replace(config, target=1), survey=survey))
+            plan = batch.build_sample_plan(index - 1) if batch is not None else None
+            result = await self.submit(_BatchRequest(config=replace(config, target=1), survey=survey, plan=plan))
             return replace(result, attempt=index)
 
         async with aclosing(completed_results(config.target, config.concurrency, attempt)) as results:

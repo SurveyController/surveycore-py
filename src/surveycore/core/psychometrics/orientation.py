@@ -44,15 +44,11 @@ def build_bias_target_probabilities(option_count: int, bias: str) -> List[float]
         return [0.5, 0.5]
 
     if bias == "left":
-        linear = [1.0 - i / (count - 1) for i in range(count)]
+        raw = list(range(count, 0, -1))
     elif bias == "right":
-        linear = [i / (count - 1) for i in range(count)]
+        raw = list(range(1, count + 1))
     else:
-        center = (count - 1) / 2.0
-        linear = [1.0 - abs(i - center) / max(center, 1.0) for i in range(count)]
-
-    power = 3 if bias == "center" else 8
-    raw = [math.pow(max(value, 0.0), power) for value in linear]
+        raw = [min(i + 1, count - i) for i in range(count)]
     return normalize_probability_list(raw)
 
 

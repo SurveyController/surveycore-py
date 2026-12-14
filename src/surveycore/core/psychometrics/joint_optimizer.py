@@ -16,7 +16,7 @@ from surveycore.core.psychometrics.psychometric import (
     compute_sigma_e_from_alpha,
     normalize_target_alpha,
 )
-from surveycore.core.psychometrics.utils import cronbach_alpha, randn
+from surveycore.core.psychometrics.utils import randn
 from surveycore.core.questions.utils import normalize_droplist_probs
 from surveycore.providers.contracts import ensure_survey_question_meta
 
@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 JOINT_PSYCHOMETRIC_SUPPORTED_TYPES = frozenset({"single", "scale", "score", "dropdown", "matrix"})
 _PSYCHO_BIAS_CHOICES = {"left", "center", "right"}
-_MICRO_JITTER_SIGMA = 0.03
+_ALPHA_TOLERANCE = 0.0005
 
 
 def build_psychometric_choice_key(question_index: int, row_index: Optional[int] = None) -> str:
@@ -80,11 +80,11 @@ def _resolve_bias(raw_bias: Any, probability_config: Any, option_count: int) -> 
 def _resolve_target_probabilities(
     probability_config: Any,
     option_count: int,
-    bias: str,
+    bias: Any,
 ) -> List[float]:
     if probability_config == -1 or probability_config is None:
-        if bias in _PSYCHO_BIAS_CHOICES:
-            return build_bias_target_probabilities(option_count, bias)
+        if isinstance(bias, str) and bias.strip().lower() in _PSYCHO_BIAS_CHOICES:
+            return build_bias_target_probabilities(option_count, bias.strip().lower())
         return [1.0 / max(1, option_count)] * max(1, option_count)
     return normalize_droplist_probs(probability_config, option_count)
 
@@ -133,6 +133,8 @@ class JointPsychometricDimensionDiagnostic:
     ambiguous_anchor: bool = False
     skipped: bool = False
     reason: str = ""
+    max_alpha: Optional[float] = None
+    alpha_defined: bool = False
 
 
 @dataclass
@@ -264,13 +266,16 @@ def build_psychometric_blueprint(config: "ExecutionConfig") -> Dict[str, List[Ps
             if row is not None and isinstance(saved_bias, list) and row < len(saved_bias):
                 row_bias = saved_bias[row]
             bias = _resolve_bias(row_bias, probability_config, option_count)
+            targets = _resolve_target_probabilities(probability_config, option_count, row_bias)
+            if score_map:
+                targets = [targets[i] for i in sorted(range(option_count), key=score_map.__getitem__)]
             grouped_items.setdefault(dimension, []).append(
                 PsychometricBlueprintItem(
                     question_index=question_num,
                     question_type=question_type,
                     option_count=option_count,
                     bias=bias,
-                    target_probabilities=_resolve_target_probabilities(probability_config, option_count, bias),
+                    target_probabilities=targets,
                     row_index=row,
                     score_by_choice_index=score_map or None,
                 )
@@ -314,118 +319,70 @@ def _build_integer_quotas(target_probabilities: List[float], sample_count: int) 
     return quotas
 
 
-def _assign_choices_from_scores(scores: List[float], quotas: List[int]) -> List[int]:
-    sample_count = len(scores)
-    ordered_choices: List[int] = []
-    for option_index, quota in enumerate(quotas):
-        ordered_choices.extend([option_index] * max(0, int(quota or 0)))
-    if len(ordered_choices) < sample_count:
-        ordered_choices.extend([max(0, len(quotas) - 1)] * (sample_count - len(ordered_choices)))
-    elif len(ordered_choices) > sample_count:
-        ordered_choices = ordered_choices[:sample_count]
-
-    ranked_samples = sorted(range(sample_count), key=lambda index: scores[index])
-    assigned = [0] * sample_count
-    for order_index, sample_index in enumerate(ranked_samples):
-        assigned[sample_index] = ordered_choices[order_index]
-    return assigned
-
-
-def _build_sigma_candidates(target_alpha: float, item_count: int) -> List[float]:
-    base_sigma = max(0.0, float(compute_sigma_e_from_alpha(target_alpha, item_count)))
-    candidates = [
-        base_sigma * 1.5,
-        base_sigma * 1.2,
-        base_sigma,
-        base_sigma * 0.8,
-        base_sigma * 0.6,
-        base_sigma * 0.4,
-        base_sigma * 0.2,
-        0.1,
-        0.05,
-    ]
-    normalized: List[float] = []
-    seen: set[float] = set()
-    for raw in candidates:
-        sigma = round(max(0.0, float(raw)), 6)
-        if sigma in seen:
-            continue
-        seen.add(sigma)
-        normalized.append(sigma)
-    return normalized
-
-
-def _build_noise_matrix(item_count: int, sample_count: int) -> List[List[float]]:
-    return [[randn() for _ in range(sample_count)] for _ in range(item_count)]
-
-
-def _alpha_fit_key(alpha: float, target_alpha: float) -> tuple[float, int]:
-    if alpha != alpha:
-        return (float("inf"), 1)
-    return (abs(float(alpha) - float(target_alpha)), 0 if alpha <= target_alpha + 1e-6 else 1)
-
-
-def _build_refined_sigma_candidates(
-    evaluated_candidates: List[tuple[float, float]],
-    target_alpha: float,
-) -> List[float]:
-    if len(evaluated_candidates) < 2:
-        return []
-
-    ordered = sorted(evaluated_candidates, key=lambda item: item[0], reverse=True)
-    seen = {round(float(sigma), 6) for sigma, _ in ordered}
-    refined: List[float] = []
-    for index in range(len(ordered) - 1):
-        left_sigma, left_alpha = ordered[index]
-        right_sigma, right_alpha = ordered[index + 1]
-        if left_sigma <= right_sigma:
-            continue
-        if (left_alpha - target_alpha) * (right_alpha - target_alpha) > 0:
-            continue
-
-        step = (left_sigma - right_sigma) / 5.0
-        for split_index in range(1, 5):
-            sigma = round(left_sigma - (step * split_index), 6)
-            if sigma <= right_sigma or sigma in seen:
-                continue
-            seen.add(sigma)
-            refined.append(sigma)
-        break
-    return refined
-
-
-def _evaluate_dimension_plan(
+def _fit_dimension(
     items: List[PsychometricBlueprintItem],
     sample_count: int,
-    sigma_e: float,
-    theta: List[float],
+    target: float,
     reversed_keys: set[str],
-    standard_noise: List[List[float]],
-    micro_jitter_noise: List[List[float]],
-) -> tuple[float, Dict[str, List[int]]]:
-    choices_by_item: Dict[str, List[int]] = {}
-    response_rows = [[0.0] * len(items) for _ in range(sample_count)]
-
-    for item_index, item in enumerate(items):
-        is_reversed = item.choice_key in reversed_keys
+) -> tuple[float, Optional[float], Dict[str, List[int]]]:
+    k = len(items)
+    columns = []
+    for item in items:
         quotas = _build_integer_quotas(item.target_probabilities, sample_count)
-        sign = -1.0 if is_reversed else 1.0
-        scores = [
-            sign * theta[sample_index]
-            + (sigma_e * standard_noise[item_index][sample_index])
-            + (_MICRO_JITTER_SIGMA * micro_jitter_noise[item_index][sample_index])
-            for sample_index in range(sample_count)
-        ]
-        assigned_scores = _assign_choices_from_scores(scores, quotas)
-        assigned_choices = [item.choice_index_for_score(score_index) for score_index in assigned_scores]
-        choices_by_item[item.choice_key] = assigned_choices
-        for sample_index, score_index in enumerate(assigned_scores):
-            if is_reversed:
-                response_rows[sample_index][item_index] = float(item.option_count - score_index)
-            else:
-                response_rows[sample_index][item_index] = float(score_index + 1)
+        if item.choice_key in reversed_keys:
+            quotas.reverse()
+        columns.append([score for score, count in enumerate(quotas) for _ in range(count)])
 
-    return cronbach_alpha(response_rows), choices_by_item
+    def dispersion(values: list[int]) -> int:
+        return sample_count * sum(x * x for x in values) - sum(values) ** 2
+
+    item_sum = sum(map(dispersion, columns))
+
+    def alpha(totals: list[int]) -> float:
+        total = dispersion(totals)
+        return k / (k - 1) * (1 - item_sum / total) if total else -math.inf
+
+    maximum = alpha([sum(row) for row in zip(*columns)]) if item_sum else None
+    theta = [randn() for _ in range(sample_count)]
+    order = sorted(range(sample_count), key=theta.__getitem__)
+    best = [[0] * sample_count for _ in items]
+    for column, assigned in zip(columns, best):
+        for index, score in zip(order, column):
+            assigned[index] = score
+    actual = maximum if maximum is not None else 0.0
+    if actual > target + _ALPHA_TOLERANCE:
+        noise = [[randn() for _ in theta] for _ in items]
+        sigma = compute_sigma_e_from_alpha(target, k)
+        low, high = 0.0, 1.0
+        mix = sigma / (1 + sigma)
+        for _ in range(14):
+            totals = [0] * sample_count
+            trial = []
+            for column, errors in zip(columns, noise):
+                scores = [(1 - mix) * t + mix * e for t, e in zip(theta, errors)]
+                assigned = [0] * sample_count
+                for index, score in zip(sorted(range(sample_count), key=scores.__getitem__), column):
+                    assigned[index] = score
+                    totals[index] += score
+                trial.append(assigned)
+            observed = alpha(totals)
+            if abs(observed - target) < abs(actual - target):
+                best, actual = trial, observed
+            if abs(actual - target) <= _ALPHA_TOLERANCE:
+                break
+            if observed > target:
+                low = mix
+            else:
+                high = mix
+            mix = (low + high) / 2
+
+    choices = {}
+    for item, column in zip(items, best):
+        lookup = [item.choice_index_for_score(i) for i in range(item.option_count)]
+        if item.choice_key in reversed_keys:
+            lookup.reverse()
+        choices[item.choice_key] = [lookup[x] for x in column]
+    return actual, maximum, choices
 
 
 def build_joint_psychometric_answer_plan(config: "ExecutionConfig") -> Optional[JointPsychometricAnswerPlan]:
@@ -467,33 +424,20 @@ def build_joint_psychometric_answer_plan(config: "ExecutionConfig") -> Optional[
             logger.info("维度[%s]题数不足 2，联合优化已跳过", normalized_dimension)
             continue
 
-        theta = [randn() for _ in range(sample_count)]
-        standard_noise = _build_noise_matrix(item_count, sample_count)
-        micro_jitter_noise = _build_noise_matrix(item_count, sample_count)
         dimension_orientation = infer_dimension_orientation(items)
         reversed_keys = set(dimension_orientation.reversed_keys)
-        evaluated_candidates: List[tuple[float, float, Dict[str, List[int]]]] = []
-        sigma_candidates = _build_sigma_candidates(target_alpha, item_count)
-        for refinement in (False, True):
-            if refinement:
-                sigma_candidates = _build_refined_sigma_candidates(
-                    [(sigma, alpha) for sigma, alpha, _ in evaluated_candidates], target_alpha
-                )
-            for sigma in sigma_candidates:
-                alpha, choices = _evaluate_dimension_plan(
-                    items, sample_count, sigma, theta, reversed_keys, standard_noise, micro_jitter_noise
-                )
-                evaluated_candidates.append((sigma, alpha, choices))
-
-        _best_sigma, best_alpha, best_choices_by_item = min(
-            evaluated_candidates,
-            key=lambda item: _alpha_fit_key(item[1], target_alpha),
+        actual_alpha, maximum, best_choices_by_item = _fit_dimension(
+            items, sample_count, target_alpha, reversed_keys
         )
-
-        actual_alpha = max(0.0, float(best_alpha))
-        degraded_for_ratio = actual_alpha + 1e-6 < target_alpha
+        degraded_for_ratio = maximum is None or maximum + 1e-12 < target_alpha
         reason = ""
-        if dimension_orientation.ambiguous_anchor:
+        if maximum is None:
+            reason = "题目得分均无变异，无法计算 α"
+        elif degraded_for_ratio:
+            reason = f"固定配额下 α 上限为 {maximum:.4f}"
+        elif abs(actual_alpha - target_alpha) > _ALPHA_TOLERANCE:
+            reason = "本次拟合未达到目标精度"
+        elif dimension_orientation.ambiguous_anchor:
             reason = "维度主方向不明确，未自动判反向题"
         diagnostics_by_dimension[normalized_dimension] = JointPsychometricDimensionDiagnostic(
             dimension=normalized_dimension,
@@ -501,6 +445,8 @@ def build_joint_psychometric_answer_plan(config: "ExecutionConfig") -> Optional[
             sample_count=sample_count,
             target_alpha=target_alpha,
             actual_alpha=actual_alpha,
+            max_alpha=maximum,
+            alpha_defined=maximum is not None,
             degraded_for_ratio=degraded_for_ratio,
             anchor_direction=dimension_orientation.anchor_direction,
             anchor_strength=dimension_orientation.anchor_strength,
@@ -509,35 +455,18 @@ def build_joint_psychometric_answer_plan(config: "ExecutionConfig") -> Optional[
             reason=reason,
         )
         if degraded_for_ratio:
-            logger.warning(
-                "维度[%s]已保比例优先，实际α=%.3f 低于目标α=%.3f，主方向=%s，反向题=%d，锚点明确=%s",
-                normalized_dimension,
-                actual_alpha,
-                target_alpha,
-                dimension_orientation.anchor_direction,
-                len(reversed_keys),
-                "否" if dimension_orientation.ambiguous_anchor else "是",
-            )
+            logger.warning("维度[%s]保留选项比例，目标α=%.3f，%s", normalized_dimension, target_alpha, reason)
         else:
-            logger.info(
-                "维度[%s]联合优化完成，实际α=%.3f，目标α=%.3f，主方向=%s，反向题=%d",
-                normalized_dimension,
-                actual_alpha,
-                target_alpha,
-                dimension_orientation.anchor_direction,
-                len(reversed_keys),
-            )
+            logger.info("维度[%s]实际α=%.4f，目标α=%.3f，%s", normalized_dimension, actual_alpha, target_alpha, reason)
 
         for item in items:
             runtime_item = item.to_runtime_item()
             runtime_items.append(runtime_item)
             item_dimension_map[item.choice_key] = normalized_dimension
-            assigned = list(best_choices_by_item.get(item.choice_key) or [])
-            if not assigned:
-                continue
+            assigned = best_choices_by_item[item.choice_key]
             has_locked_items = True
             for sample_index, choice in enumerate(assigned):
-                answers_by_sample.setdefault(sample_index, {})[item.choice_key] = int(choice)
+                answers_by_sample[sample_index][item.choice_key] = choice
 
     if not has_locked_items:
         return None

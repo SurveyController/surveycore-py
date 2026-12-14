@@ -539,6 +539,35 @@ async def test_run_parses_once_submits_each_attempt_and_applies_interval(monkeyp
     assert all(request.survey is survey for request in submitted)
 
 
+@pytest.mark.asyncio
+async def test_run_uses_one_joint_sample_per_attempt(monkeypatch) -> None:
+    url = "https://www.wjx.cn/vj/demo.aspx"
+    config = RunConfig(
+        url=url, target=20, concurrency=4,
+        questions=[QuestionConfig("scale", option_count=5, probabilities=[1, 2, 3, 4, 0]) for _ in range(3)],
+    )
+    plans = []
+
+    async def parse(url):
+        return SurveyDefinition(provider="wjx", title="测试", url=url, questions=())
+
+    async def fill(*args, psycho_plan, **kwargs):
+        await client_module.asyncio.sleep(0)
+        plans.append(psycho_plan)
+        return True
+
+    async with httpx.AsyncClient() as http_client:
+        client = SurveyClient(http_client)
+        monkeypatch.setattr(client, "parse", parse)
+        monkeypatch.setattr(client_module, "fill_survey_http", fill)
+        results = [result async for result in client.run(config)]
+    assert len(results) == 20
+    assert sorted(plan.sample_index for plan in plans) == list(range(20))
+    for q in range(1, 4):
+        choices = [plan.get_choice(q) for plan in plans]
+        assert [choices.count(i) for i in range(5)] == [2, 4, 6, 8, 0]
+
+
 def test_execution_config_propagates_credamo_answer_datetime_window() -> None:
     from surveycore import ConfigError
     from surveycore.credamo.provider.http_runtime import _sample_answer_start_time_ms
