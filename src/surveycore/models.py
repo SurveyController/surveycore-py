@@ -76,6 +76,9 @@ class QuestionConfig:
 
     Use a list of strings to sample one candidate, a string for a single answer,
     or None for no configured answer.
+    With ai_enabled, answer_generator returns one-based option numbers as strings.
+    Return a sequence or separate numbers with || for multiple, matrix (row order)
+    and order (full permutation). For slider return the actual numeric value.
     """
 
     question_type: str

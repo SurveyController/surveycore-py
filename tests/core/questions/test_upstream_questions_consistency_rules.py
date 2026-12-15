@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from surveycore.core.persona.context import record_answer, reset_context
 from surveycore.core.questions import consistency
+from surveycore.core.questions.answer_context import record_answer, reset_context
 from surveycore.providers.contracts import SurveyQuestionMeta
 
 

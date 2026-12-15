@@ -72,6 +72,7 @@ class ExecutionConfig:
     pause_on_aliyun_captcha: bool = True
     ai_mode: str = "free"
     ai_system_prompt: str = ""
+    ai_question_nums: set[int] = field(default_factory=set)
 
 
 @dataclass

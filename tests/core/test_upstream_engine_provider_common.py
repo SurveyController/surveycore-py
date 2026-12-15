@@ -86,17 +86,12 @@ class TestProviderCommon:
         assert config.joint_psychometric_answer_plan == "joint-plan"
         build_mock.assert_called_once_with(config)
 
-    def test_provider_run_context_uses_explicit_plan_and_resets_persona(self) -> None:
+    def test_provider_run_context_uses_explicit_plan_and_resets_context(self) -> None:
         config = ExecutionConfig(
             answer_rules=[{"num": 1}],
             questions_metadata={1: SurveyQuestionMeta(num=1, title="Q1")},
         )
         with (
-            patch(
-                "surveycore.core.engine.provider_common.generate_persona",
-                return_value={"name": "p"},
-            ),
-            patch("surveycore.core.engine.provider_common.set_current_persona") as set_persona_mock,
             patch(
                 "surveycore.core.engine.provider_common._reset_answer_context"
             ) as reset_context_mock,
@@ -104,15 +99,12 @@ class TestProviderCommon:
             patch(
                 "surveycore.core.engine.provider_common.reset_consistency_context"
             ) as reset_consistency_mock,
-            patch("surveycore.core.engine.provider_common.reset_persona") as reset_persona_mock,
             provider_run_context(config, psycho_plan="manual-plan") as resolved,
         ):
             assert resolved == "manual-plan"
-        set_persona_mock.assert_called_once_with({"name": "p"})
         reset_context_mock.assert_called_once()
         reset_tendency_mock.assert_called_once()
         reset_consistency_mock.assert_called_once_with(config.answer_rules, list(config.questions_metadata.values()))
-        reset_persona_mock.assert_called_once()
 
     def test_provider_run_context_combines_joint_sample_plan_with_fallback(self) -> None:
         config = ExecutionConfig(psycho_target_alpha=0.93)
@@ -127,8 +119,6 @@ class TestProviderCommon:
         )
         combined_result = object()
         with (
-            patch("surveycore.core.engine.provider_common.generate_persona", return_value={}),
-            patch("surveycore.core.engine.provider_common.set_current_persona"),
             patch("surveycore.core.engine.provider_common._reset_answer_context"),
             patch("surveycore.core.engine.provider_common.reset_tendency"),
             patch("surveycore.core.engine.provider_common.reset_consistency_context"),
@@ -144,7 +134,6 @@ class TestProviderCommon:
                 "surveycore.core.engine.provider_common.CombinedPsychometricPlan",
                 return_value=combined_result,
             ) as combined_mock,
-            patch("surveycore.core.engine.provider_common.reset_persona"),
             provider_run_context(config, state=state, thread_name="Worker-2") as resolved,
         ):
             assert resolved is combined_result
@@ -158,8 +147,6 @@ class TestProviderCommon:
             plans={GLOBAL_RELIABILITY_DIMENSION: object()}, items=[1, 2, 3]
         )
         with (
-            patch("surveycore.core.engine.provider_common.generate_persona", return_value={}),
-            patch("surveycore.core.engine.provider_common.set_current_persona"),
             patch("surveycore.core.engine.provider_common._reset_answer_context"),
             patch("surveycore.core.engine.provider_common.reset_tendency"),
             patch("surveycore.core.engine.provider_common.reset_consistency_context"),
@@ -172,27 +159,19 @@ class TestProviderCommon:
                 return_value=None,
             ),
             patch("surveycore.core.engine.provider_common.logging.info") as info_mock,
-            patch("surveycore.core.engine.provider_common.reset_persona"),
             provider_run_context(config) as resolved,
         ):
             assert resolved is fallback_plan
         info_call = info_mock.call_args_list[-1]
         assert "全局未分组问卷" in info_call.args[-1]
 
-    def test_nested_provider_run_context_restores_outer_persona_and_answers(self) -> None:
-        from surveycore.core.persona.context import get_answered, record_answer
-        from surveycore.core.persona.generator import get_current_persona
+    def test_nested_provider_run_context_restores_outer_answers(self) -> None:
+        from surveycore.core.questions.answer_context import get_answered, record_answer
 
         config = ExecutionConfig()
         with provider_run_context(config, psycho_plan="outer"):
-            outer_persona = get_current_persona()
-            assert outer_persona is not None
             record_answer(1, "single", selected_indices=[0])
             with provider_run_context(config, psycho_plan="inner"):
-                inner_persona = get_current_persona()
-                assert inner_persona is not None
                 assert get_answered() == {}
                 record_answer(2, "single", selected_indices=[1])
-            assert get_current_persona() is outer_persona
             assert set(get_answered().keys()) == {1}
-        assert get_current_persona() is None

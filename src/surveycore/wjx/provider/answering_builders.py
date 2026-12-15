@@ -6,6 +6,7 @@ from typing import Any, Optional
 from surveycore.core.reverse_fill.actions import build_reverse_fill_action
 from surveycore.core.task import ExecutionState
 from surveycore.providers.answering import AnswerAction
+from surveycore.providers.answering.ai import generate_indices, generate_slider
 from surveycore.providers.answering.builders import (
     build_choice_action,
     build_matrix_action,
@@ -112,6 +113,25 @@ async def build_answer_action(
         return multilevel_answer_action(
             build_reverse_fill_action(reverse_fill_answer, question, entry_type), question
         )
+    if question.num in getattr(ctx.config, "ai_question_nums", ()):
+        if entry_type == "slider":
+            return AnswerAction(
+                question_num=question.num, kind="slider", record_type="slider",
+                slider_value=await generate_slider(question, ctx),
+            )
+        if entry_type in {"scale", "score", "matrix", "order"}:
+            texts = wjx_option_texts(question)
+            indices = await generate_indices(question, entry_type, ctx, texts)
+            if entry_type == "matrix":
+                return AnswerAction(
+                    question_num=question.num, kind="matrix", record_type="matrix", matrix_indices=indices,
+                )
+            order = entry_type == "order"
+            return AnswerAction(
+                question_num=question.num, kind="order" if order else "choice",
+                input_type="" if order else "radio", record_type=entry_type,
+                selected_indices=indices, selected_texts=tuple(texts[i] for i in indices if i < len(texts)),
+            )
     if entry_type in {"single", "dropdown"}:
         action = await build_choice_action(
             driver, question, config_index, ctx, provider="wjx", entry_type=entry_type,

@@ -12,7 +12,6 @@ from surveycore.core.ai.runtime import (
     build_free_ai_option_fill_placeholder,
     build_free_ai_text_placeholder,
 )
-from surveycore.core.persona.context import apply_persona_boost
 from surveycore.core.questions.consistency import (
     apply_matrix_row_consistency,
     apply_single_like_consistency,
@@ -36,6 +35,7 @@ from surveycore.models import OptionFillText
 from surveycore.providers.contracts import SurveyQuestionMeta
 
 from .actions import AnswerAction
+from .ai import generate_indices
 from .option_fill import default_missing_option_fill
 from .selection import (
     apply_multiple_constraints,
@@ -82,7 +82,7 @@ async def build_choice_action(
     config_index: int,
     ctx: ExecutionState,
     *,
-    provider: Literal["wjx", "qq"],
+    provider: Literal["wjx", "qq", "credamo"],
     entry_type: str,
     psycho_plan: Any,
     thread_name: str,
@@ -99,7 +99,9 @@ async def build_choice_action(
     option_count = max(1, raw_option_count)
     forced = valid_forced_choice_index(question.forced_option_index, option_count) if wjx else None
     track_distribution = False
-    if forced is not None:
+    if current in getattr(config, "ai_question_nums", ()):
+        selected, = await generate_indices(question, entry_type, ctx, option_texts)
+    elif forced is not None:
         selected = forced
     else:
         weights = config.single_prob if single else config.droplist_prob
@@ -109,8 +111,6 @@ async def build_choice_action(
         strict = is_strict_ratio_question(ctx, current)
         dimension = config.question_dimension_map.get(current)
         reliable = isinstance(dimension, str) and bool(str(dimension).strip())
-        if not strict:
-            probabilities = apply_persona_boost(option_texts, probabilities)
         if single and not reliable:
             probabilities = apply_single_like_consistency(probabilities, current)
         track_distribution = strict or reliable
@@ -153,7 +153,7 @@ async def build_text_action(
     config_index: int,
     ctx: ExecutionState,
     *,
-    provider: Literal["wjx", "qq"],
+    provider: Literal["wjx", "qq", "credamo"],
     thread_name: str,
     allow_ai_placeholder: bool,
 ) -> AnswerAction:
@@ -161,7 +161,7 @@ async def build_text_action(
     current = int(question.num or 0)
     blank_count = max(1, int(getattr(question, "text_inputs", 1) or 1))
     ai_enabled = config_index < len(config.text_ai_flags) and bool(config.text_ai_flags[config_index])
-    if provider == "qq" or not ai_enabled:
+    if not ai_enabled:
         entry_types = list(getattr(config, "text_entry_types", []) or [])
         blank_modes = list(getattr(config, "multi_text_blank_modes", []) or [])
         blank_ranges = list(getattr(config, "multi_text_blank_int_ranges", []) or [])
@@ -192,7 +192,7 @@ async def build_text_action(
                     ctx=ctx,
                 )
             except AIRuntimeError as exc:
-                provider_name = "问卷星" if provider == "wjx" else "腾讯问卷"
+                provider_name = {"wjx": "问卷星", "qq": "腾讯问卷", "credamo": "见数"}[provider]
                 raise AIRuntimeError(f"{provider_name}第{current}题 AI 生成失败：{exc}") from exc
             if isinstance(generated, Sequence) and not isinstance(generated, (str, bytes, bytearray)):
                 values = list(generated)
@@ -304,7 +304,7 @@ async def build_multiple_action(
     config_index: int,
     ctx: ExecutionState,
     *,
-    provider: Literal["wjx", "qq"],
+    provider: Literal["wjx", "qq", "credamo"],
     thread_name: str,
     allow_ai_placeholder: bool,
 ) -> AnswerAction | None:
@@ -329,7 +329,9 @@ async def build_multiple_action(
     required = normalize(sorted(must_select or []), option_count)
     blocked = normalize(sorted(must_not_select or []), option_count)
     weights = config.multiple_prob[config_index] if config_index < len(config.multiple_prob) else [50.0] * option_count
-    if weights == -1 or (isinstance(weights, list) and weights == [-1]):
+    if current in getattr(config, "ai_question_nums", ()):
+        selected = list(await generate_indices(question, "multiple", ctx, texts))
+    elif weights == -1 or (isinstance(weights, list) and weights == [-1]):
         pool = [index for index in range(option_count) if index not in blocked and index not in required]
         extra_max = max(0, min(maximum - len(required), len(pool)))
         extra_min = min(extra_max, max(0, minimum - len(required)))
@@ -349,8 +351,6 @@ async def build_multiple_action(
             probabilities.append(max(0.0, min(100.0, probability)))
         probabilities = (probabilities + [0.0] * max(0, option_count - len(probabilities)))[:option_count]
         strict = is_strict_ratio_question(ctx, current)
-        if not strict:
-            probabilities = [min(100.0, prob) for prob in apply_persona_boost(texts, probabilities)]
         for index in blocked + required:
             probabilities[index] = 0.0
         positive = [index for index, probability in enumerate(probabilities) if probability > 0]

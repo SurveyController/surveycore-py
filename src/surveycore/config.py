@@ -11,10 +11,7 @@ from .models import QuestionConfig, RunConfig
 
 SCHEMA_VERSION = 1
 _RUN_FIELDS = {field.name for field in fields(RunConfig) if field.name != "answer_generator"}
-_QUESTION_FIELDS = {
-    field.name for field in fields(QuestionConfig)
-    if field.name != "ai_enabled"
-}
+_QUESTION_FIELDS = {field.name for field in fields(QuestionConfig)}
 
 
 def _reject_unknown(payload: dict[str, Any], allowed: set[str], label: str) -> None:
@@ -71,7 +68,7 @@ def serialize_config(config: RunConfig) -> dict[str, Any]:
         "schema_version": SCHEMA_VERSION,
         "url": str(config.url),
         "questions": [
-            {key: copy.deepcopy(getattr(item, key)) for key in sorted(_QUESTION_FIELDS)}
+            {key: copy.deepcopy(getattr(item, key)) for key in sorted(_QUESTION_FIELDS) if key != "ai_enabled" or item.ai_enabled}
             for item in config.questions
         ],
         "target": int(config.target),
@@ -113,6 +110,8 @@ def deserialize_config(payload: Any) -> RunConfig:
             validate_option_fill_texts(raw.get("option_fill_texts"), f"questions[{index}].option_fill_texts")
         except ValueError as exc:
             raise ConfigError(str(exc)) from exc
+        if "ai_enabled" in raw:
+            _strict_bool(raw["ai_enabled"], f"questions[{index}].ai_enabled")
         questions.append(QuestionConfig(**raw))
     target = payload.get("target", 1)
     concurrency = payload.get("concurrency", 1)

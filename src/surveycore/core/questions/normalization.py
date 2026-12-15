@@ -207,6 +207,7 @@ def _configure_text(entry: QuestionEntry, probs: Any, ctx: ExecutionConfig) -> N
 
 
 _CONFIG_FIELDS = (
+    "ai_question_nums",
     "single_prob",
     "droplist_prob",
     "multiple_prob",
@@ -255,6 +256,7 @@ def _reset_question_config(ctx: Any) -> None:
     ctx.single_attached_option_selects = []
     ctx.droplist_option_fill_texts = []
     ctx.multiple_option_fill_texts = []
+    ctx.ai_question_nums = set()
     ctx.question_config_index_map = {}
     ctx.provider_question_config_index_map = {}
     ctx.question_dimension_map = {}
@@ -306,6 +308,9 @@ def configure_probabilities(
         probs = resolve_prob_config(
             entry.probabilities, entry.custom_weights, prefer_custom=entry.distribution_mode == "custom",
         )
+        if entry.ai_enabled and entry.question_type not in {"text", "multi_text"}:
+            staging.ai_question_nums.add(question_num)
+            probs = [] if entry.question_type == "multiple" else -1
         _raise_if_all_zero_attached_selects(entry, question_num)
         strict_ratio = is_strict_custom_ratio_mode(entry.distribution_mode, probs, entry.custom_weights)
         staging.question_strict_ratio_map[question_num] = strict_ratio
@@ -350,7 +355,7 @@ def configure_probabilities(
         elif kind == "order":
             register(entry, question_num, kind, -1)
         elif kind in ("text", "multi_text"):
-            if entry.is_location:
+            if entry.is_location and not entry.ai_enabled:
                 register(entry, question_num, "location", -1)
                 staging.location_parts[question_num] = [str(item or "").strip() for item in (entry.location_parts or [])[:3]]
             else:

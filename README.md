@@ -118,6 +118,15 @@ asyncio.run(main())
   </a>
 </div>
 
+## 鸣谢
+
+| 项目 | 许可 | 说明 |
+| --- | --- | --- |
+| [WinzarH/LikertMakeR](https://github.com/WinzarH/LikertMakeR) | MIT | 信度算法参考 |
+| [cran/GenOrd](https://github.com/cran/GenOrd) | GPL-3.0 | 相关性可行范围设计参考 |
+| [EducationalTestingService/factor_analyzer](https://github.com/EducationalTestingService/factor_analyzer) | GPL-2.0 | 效度算法参考 |
+| [WhiteNightShadow/hello_js_reverse_skill](https://github.com/WhiteNightShadow/hello_js_reverse_skill) | Apache-2.0 | Web 逆向技能 |
+
 ## GPL-3.0 License
 
 您有权免费使用、修改和分发该软件。

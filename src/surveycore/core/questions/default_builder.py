@@ -145,8 +145,7 @@ def _reuse_entry(existing: QuestionEntry, option_count: int) -> QuestionEntry:
         custom_weights=copy.deepcopy(existing.custom_weights),
         location_parts=list(existing.location_parts or []),
     )
-    if kind in ("text", "multi_text"):
-        entry.ai_enabled = existing.ai_enabled
+    entry.ai_enabled = existing.ai_enabled
     if kind == "text":
         entry.text_random_mode = str(existing.text_random_mode or _TEXT_RANDOM_NONE)
         entry.text_random_int_range = copy.deepcopy(existing.text_random_int_range)

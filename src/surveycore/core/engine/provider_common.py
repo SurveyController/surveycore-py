@@ -4,14 +4,6 @@ import logging
 from contextlib import contextmanager
 from typing import Any, Dict, Generator, List, Optional
 
-from surveycore.core.persona.context import _answered
-from surveycore.core.persona.context import reset_context as _reset_answer_context
-from surveycore.core.persona.generator import (
-    generate_persona,
-    get_current_persona,
-    reset_persona,
-    set_current_persona,
-)
 from surveycore.core.psychometrics import (
     CombinedPsychometricPlan,
     build_dimension_psychometric_plan,
@@ -19,6 +11,8 @@ from surveycore.core.psychometrics import (
     build_psychometric_blueprint,
 )
 from surveycore.core.psychometrics.psychometric import normalize_target_alpha
+from surveycore.core.questions.answer_context import _answered
+from surveycore.core.questions.answer_context import reset_context as _reset_answer_context
 from surveycore.core.questions.config import GLOBAL_RELIABILITY_DIMENSION
 from surveycore.core.questions.consistency import _answer_rules, reset_consistency_context
 from surveycore.core.questions.tendency import _dimension_bases, reset_tendency
@@ -75,12 +69,9 @@ def provider_run_context(
     psycho_plan: Optional[Any] = None,
 ) -> Generator[Optional[Any], None, None]:
     
-    previous_persona = get_current_persona()
     previous_answered = _answered.get()
     previous_tendency = _dimension_bases.get()
     previous_rules = _answer_rules.get()
-    persona = generate_persona()
-    set_current_persona(persona)
     _reset_answer_context()
     reset_tendency()
     reset_consistency_context(config.answer_rules, list((config.questions_metadata or {}).values()))
@@ -152,10 +143,6 @@ def provider_run_context(
     try:
         yield resolved_plan
     finally:
-        if previous_persona is None:
-            reset_persona()
-        else:
-            set_current_persona(previous_persona)
         _answered.set(previous_answered)
         _dimension_bases.set(previous_tendency)
         _answer_rules.set(previous_rules)

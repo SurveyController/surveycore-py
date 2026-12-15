@@ -50,7 +50,7 @@ async def agenerate_ai_answer(
 ) -> str | List[str]:
     callback = getattr(getattr(ctx, "config", None), "answer_generator", None)
     if not callable(callback):
-        raise AIRuntimeError("文本题需要通过 answer_generator 注入生成器")
+        raise AIRuntimeError("需要通过 answer_generator 注入生成器")
     prompt = build_ai_question_prompt(
         question_title,
         description=description,
@@ -62,6 +62,10 @@ async def agenerate_ai_answer(
             value = await value
     except Exception as exc:
         raise AIRuntimeError(f"答案生成器调用失败：{exc}") from exc
+    if question_type in {"single", "dropdown", "multiple", "scale", "score", "matrix", "order", "slider"}:
+        if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+            return [str(item).strip() for item in value]
+        return [item.strip() for item in re.split(r"\|\||[,，]", str(value))]
     if question_type == "multi_fill_blank":
         if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
             raw_values = list(value)

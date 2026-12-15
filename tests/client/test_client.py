@@ -494,6 +494,54 @@ async def test_submit_forces_weixin_ua_ratio_for_weixin_only_survey(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("weixin_only", "random_ua", "ratios", "expected_source"),
+    [
+        (True, False, {"wechat": 0, "mobile": 0, "pc": 100}, "微信"),
+        (False, False, {"wechat": 100, "mobile": 0, "pc": 0}, "直链访问"),
+        (False, True, {"wechat": 100, "mobile": 0, "pc": 0}, "微信"),
+        (False, True, {"wechat": 0, "mobile": 100, "pc": 0}, "手机访问"),
+        (False, True, {"wechat": 0, "mobile": 0, "pc": 100}, "直链访问"),
+    ],
+)
+async def test_submission_sends_selected_headers_and_channel(
+    weixin_only, random_ua, ratios, expected_source,
+) -> None:
+    url = "https://v.wjx.cn/vm/demo.aspx"
+    html = '<div id="divQuestion"><fieldset><div topic="1" type="3"><input type="radio" value="1"></div></fieldset></div>'
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        if request.method == "GET":
+            return httpx.Response(200, text=html)
+        assert request.url.params["source"] == expected_source
+        if expected_source == "微信":
+            assert request.url.params["iwx"] == "1"
+        else:
+            assert "iwx" not in request.url.params
+        return httpx.Response(200, text="10〒/wjx/join/complete.aspx")
+
+    survey = SurveyDefinition(
+        provider="wjx", title="微信问卷", url=url, allow_weixin=weixin_only,
+        questions=(SurveyQuestion(num=1, title="单选", type_code="3", options=1),),
+    )
+    config = RunConfig(
+        url=url, reliability_mode=False,
+        random_user_agent=random_ua, user_agent_ratios=ratios,
+        questions=[QuestionConfig("single", probabilities=[1], option_count=1)],
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        result = await SurveyClient(http).submit(SubmissionRequest(config, survey))
+    assert result.success, result.error
+    assert len(requests) == 2
+    assert requests[0].headers["User-Agent"] == requests[1].headers["User-Agent"]
+    ua = requests[0].headers["User-Agent"]
+    assert ("MicroMessenger/" in ua) == (expected_source == "微信")
+    assert ("Mobile" in ua) == (expected_source != "直链访问")
+
+
+@pytest.mark.asyncio
 async def test_run_parses_once_submits_each_attempt_and_applies_interval(monkeypatch) -> None:
     survey = SurveyDefinition(
         provider="wjx",
@@ -537,6 +585,35 @@ async def test_run_parses_once_submits_each_attempt_and_applies_interval(monkeyp
     assert len(submitted) == 3
     assert all(request.config.target == 1 for request in submitted)
     assert all(request.survey is survey for request in submitted)
+
+
+@pytest.mark.asyncio
+async def test_run_uses_one_joint_sample_per_attempt(monkeypatch) -> None:
+    url = "https://www.wjx.cn/vj/demo.aspx"
+    config = RunConfig(
+        url=url, target=20, concurrency=4,
+        questions=[QuestionConfig("scale", option_count=5, probabilities=[1, 2, 3, 4, 0]) for _ in range(3)],
+    )
+    plans = []
+
+    async def parse(url):
+        return SurveyDefinition(provider="wjx", title="测试", url=url, questions=())
+
+    async def fill(*args, psycho_plan, **kwargs):
+        await client_module.asyncio.sleep(0)
+        plans.append(psycho_plan)
+        return True
+
+    async with httpx.AsyncClient() as http_client:
+        client = SurveyClient(http_client)
+        monkeypatch.setattr(client, "parse", parse)
+        monkeypatch.setattr(client_module, "fill_survey_http", fill)
+        results = [result async for result in client.run(config)]
+    assert len(results) == 20
+    assert sorted(plan.sample_index for plan in plans) == list(range(20))
+    for q in range(1, 4):
+        choices = [plan.get_choice(q) for plan in plans]
+        assert [choices.count(i) for i in range(5)] == [2, 4, 6, 8, 0]
 
 
 def test_execution_config_propagates_credamo_answer_datetime_window() -> None:
