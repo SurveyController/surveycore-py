@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 
 from ._question_metas import to_question_metas
+from .app.config import USER_AGENT_PRESETS
 from .core.psychometrics.joint_optimizer import (
     JointPsychometricSamplePlan,
     build_joint_psychometric_answer_plan,
@@ -23,6 +24,7 @@ from .core.questions.config import (
     configure_probabilities,
 )
 from .core.task import ExecutionConfig, ExecutionState
+from .core.user_agent import UserAgentProfile
 from .errors import ConfigError, SurveyParseError, SurveyUnavailableError, UnsupportedSurveyError
 from .models import (
     RunConfig,
@@ -220,7 +222,7 @@ class SurveyClient:
             answer_duration_range_seconds=(config.answer_duration[0], config.answer_duration[1]),
             submit_interval_range_seconds=(config.submit_interval[0], config.submit_interval[1]),
             answer_datetime_window_ms=window_ms,
-            random_user_agent_enabled=bool(config.random_user_agent),
+            random_user_agent_enabled=weixin_only or bool(config.random_user_agent),
             user_agent_ratios=effective_ua_ratios,
             answer_rules=list(config.answer_rules),
             psycho_target_alpha=float(config.target_alpha),
@@ -240,6 +242,17 @@ class SurveyClient:
         provider = self._resolve_provider(config)
         execution = self._execution_config(config, survey)
         state = ExecutionState(config=execution, http_submit_step_min_visible_seconds=0.0)
+        profile = None
+        if execution.random_user_agent_enabled:
+            category = random.choices(
+                ["wechat", "mobile", "pc"],
+                weights=[execution.user_agent_ratios[key] for key in ("wechat", "mobile", "pc")],
+            )[0]
+            preset_key = {"wechat": "wechat_android", "mobile": "mobile_android", "pc": "pc_web"}[category]
+            preset = USER_AGENT_PRESETS[preset_key]
+            profile = UserAgentProfile(
+                category=category, preset_key=preset_key, ua=preset["ua"], label=preset["label"],
+            )
         try:
             async with bind(self.http_client):
                 success = await fill_survey_http(
@@ -248,6 +261,8 @@ class SurveyClient:
                     stop_signal=asyncio.Event(),
                     thread_name="surveycore",
                     psycho_plan=request.plan if isinstance(request, _BatchRequest) else None,
+                    user_agent=profile.ua if profile is not None else None,
+                    user_agent_profile=profile,
                     provider=provider,
                 )
         except Exception as exc:
