@@ -943,40 +943,57 @@ def _attach_qq_rule_model(
             or not isinstance(condition, dict)
             or condition.get("action") != "selectOn"
             or not isinstance(subjects, list)
-            or len(subjects) != 1
-            or not isinstance(subjects[0], str)
+            or not subjects
+            or not all(isinstance(subject, str) for subject in subjects)
             or not isinstance(actions, list)
             or not actions
         ):
             raise ValueError(f"腾讯问卷元数据第{index}条规则的条件暂不支持")
-        source_id, _, option_id = subjects[0].partition("::")
+        source_id = subjects[0].partition("::")[0]
+        if any(subject.partition("::")[0] != source_id for subject in subjects):
+            raise ValueError(f"腾讯问卷元数据第{index}条规则的条件暂不支持")
         source = by_id.get(source_id)
         options = raw_by_id.get(source_id, {}).get("options") or []
-        option_index = next(
-            (position for position, option in enumerate(options)
-             if isinstance(option, dict) and option_id and option.get("id") == option_id),
-            None,
-        )
-        if source is None or option_index is None or source["is_description"]:
+        option_indices = []
+        for subject in subjects:
+            option_id = subject.partition("::")[2]
+            option_index = next(
+                (position for position, option in enumerate(options)
+                 if isinstance(option, dict) and option_id and option.get("id") == option_id),
+                None,
+            )
+            if option_index is None:
+                raise ValueError(f"腾讯问卷元数据第{index}条规则缺少有效的来源选项")
+            if option_index not in option_indices:
+                option_indices.append(option_index)
+        if source is None or source["is_description"]:
             raise ValueError(f"腾讯问卷元数据第{index}条规则缺少有效的来源选项")
         for action in actions:
             if not isinstance(action, dict):
                 raise ValueError(f"腾讯问卷元数据第{index}条规则的动作格式异常")
             if action.get("action") == "BranchToAction" and action.get("from") == source_id:
                 target_id = action.get("to")
+                is_end = target_id == "END"
                 target = by_id.get(target_id) if isinstance(target_id, str) else None
-                if target is None or target["is_description"]:
+                if is_end:
+                    target_num = max(item["num"] for item in normalized) + 1
+                elif target is not None and not target["is_description"]:
+                    target_num = target["num"]
+                else:
                     raise ValueError(f"腾讯问卷元数据第{index}条规则缺少有效的跳题目标")
                 source["has_jump"] = True
-                jump = {"option_index": option_index, "jumpto": target["num"]}
-                if not any(all(item.get(k) == v for k, v in jump.items()) for item in source["jump_rules"]):
-                    source["jump_rules"].append(jump)
+                for option_index in option_indices:
+                    jump = {"option_index": option_index, "jumpto": target_num}
+                    if is_end:
+                        jump["terminates_survey"] = True
+                    if not any(all(item.get(k) == v for k, v in jump.items()) for item in source["jump_rules"]):
+                        source["jump_rules"].append(jump)
             elif action.get("action") == "ShowAction" and isinstance(action.get("objects"), list) and action["objects"]:
                 for target_id in action["objects"]:
                     target = by_id.get(target_id) if isinstance(target_id, str) else None
                     if target is None or target["is_description"]:
                         raise ValueError(f"腾讯问卷元数据第{index}条规则缺少有效的显示目标")
-                    base = {"condition_mode": "selected", "condition_option_indices": [option_index]}
+                    base = {"condition_mode": "selected", "condition_option_indices": option_indices.copy()}
                     inbound = {"condition_question_num": source["num"], **base}
                     outbound = {"target_question_num": target["num"], **base}
                     target["has_display_condition"] = True

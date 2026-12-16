@@ -37,6 +37,25 @@ class _FakeHttpResponse:
 
 
 class TestTencentParser:
+    @pytest.mark.parametrize(("subjects", "message"), [
+        ([], "条件暂不支持"),
+        (["q-1::o-a", None], "条件暂不支持"),
+        (["q-1::o-a", "q-2::o-a"], "条件暂不支持"),
+        (["q-1::o-a", "q-1::missing"], "缺少有效的来源选项"),
+    ])
+    def test_meta_rule_rejects_invalid_subjects(self, subjects, message) -> None:
+        questions = [
+            {"id": "q-1", "type": "radio", "options": [{"id": "o-a", "text": "A"}]},
+            {"id": "q-2", "type": "radio", "options": [{"id": "o-a", "text": "A"}]},
+        ]
+        rule = {"version": "3.0", "model": [{
+            "type": "ConditionStatement",
+            "condition": [{"condition": {"subjects": subjects, "action": "selectOn"}}],
+            "expects": [{"action": "ShowAction", "objects": ["q-2"]}],
+        }]}
+        with pytest.raises(ValueError, match=message):
+            qq_parser._standardize_qq_questions(questions, raw_rule=rule)
+
     def test_login_required_helpers_cover_url_error_and_response(self) -> None:
         assert qq_parser._is_qq_login_required_url("https://open.weixin.qq.com/connect/confirm?a=1")
         assert qq_parser._is_qq_login_required_url("wj.qq.com/r/login.html")

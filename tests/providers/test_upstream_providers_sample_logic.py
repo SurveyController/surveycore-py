@@ -20,29 +20,35 @@ from surveycore.providers.http_logic import build_http_logic_plan
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("destination", ["q-4", "END"])
+@pytest.mark.parametrize("source_type", ["radio", "checkbox"])
 @pytest.mark.parametrize(("degree", "internship", "expected"), [
     (2, 0, [1, 4]),
+    (1, 0, [1, 4]),
     (0, 0, [1, 2, 3, 4]),
     (0, 1, [1, 2, 4]),
+    (0, 2, [1, 2, 3, 4]),
 ])
-async def test_tencent_meta_rule_resolves_option_and_question_ids(degree, internship, expected):
+async def test_tencent_meta_rule_resolves_option_and_question_ids(
+    degree, internship, expected, destination, source_type,
+):
     statements = []
     for subject, action in [
-        ("q-1::o-c", {"action": "BranchToAction", "from": "q-1", "to": "q-4", "objects": []}),
-        ("q-2::o-a", {"action": "ShowAction", "objects": ["q-3"]}),
+        (["q-1::o-b", "q-1::o-c"], {"action": "BranchToAction", "from": "q-1", "to": destination, "objects": []}),
+        (["q-2::o-a", "q-2::o-c"], {"action": "ShowAction", "objects": ["q-3"]}),
     ]:
         statements.append({
             "type": "ConditionStatement",
-            "condition": [{"condition": {"subjects": [subject], "action": "selectOn", "operator": "&&"}, "operator": "&&"}],
+            "condition": [{"condition": {"subjects": subject, "action": "selectOn", "operator": "&&"}, "operator": "&&"}],
             "expects": [action],
         })
     rule = json.dumps({"version": "3.0", "model": statements})
     questions = [
-        {"id": "q-1", "type": "radio", "page_id": "p-1", "options": [
+        {"id": "q-1", "type": source_type, "page_id": "p-1", "options": [
             {"id": "o-a", "text": "A"}, {"id": "o-b", "text": "B"}, {"id": "o-c", "text": "C"},
         ]},
-        {"id": "q-2", "type": "radio", "page_id": "p-1", "options": [
-            {"id": "o-a", "text": "是"}, {"id": "o-b", "text": "否"},
+        {"id": "q-2", "type": source_type, "page_id": "p-1", "options": [
+            {"id": "o-a", "text": "是"}, {"id": "o-b", "text": "否"}, {"id": "o-c", "text": "曾经"},
         ]},
         {"id": "q-3", "type": "text", "title": "实习岗位", "page_id": "p-1", "hidden": False},
         {"id": "q-4", "type": "text", "title": "跳转目标", "page_id": "p-2"},
@@ -60,7 +66,10 @@ async def test_tencent_meta_rule_resolves_option_and_question_ids(degree, intern
         return AnswerAction(question_num=question.num, selected_indices=(index,))
 
     plan = await build_http_logic_plan(to_question_metas(survey.questions), build_action=answer)
+    if destination == "END" and degree in (1, 2):
+        expected = [1]
     assert [action.question_num for action in plan.actions] == expected
+    assert plan.terminated_early is (destination == "END" and degree in (1, 2))
 
 
 @pytest.mark.asyncio
