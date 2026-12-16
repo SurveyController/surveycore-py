@@ -1,9 +1,35 @@
 from __future__ import annotations
 
+import pytest
+
 from surveycore.wjx.provider.html_parser import parse_survey_questions_from_html
 
 
 class TestWjxHtmlParser:
+    @pytest.mark.parametrize(("attributes", "tip", "expected"), [
+        ('minvalue="3" maxvalue="5"', '【多选题】', (3, 5)),
+        ('minvalue="2" maxvalue="4"', '【至少选择3项，最多选择5项】', (2, 4)),
+        ('', '【<b>最少</b>选择3项】', (3, None)),
+        ('', '【<b>最多</b>选择3项】', (None, 3)),
+        ('', '【请选择3项】', (3, 3)),
+        ('minvalue="0" maxvalue="0"', '【多选题】', (None, None)),
+    ])
+    def test_multiple_limits_from_structured_attributes_and_tips(
+        self, attributes, tip, expected,
+    ) -> None:
+        options = ''.join(
+            f'<div class="ui-checkbox"><input type="checkbox" value="{i}" />'
+            f'<div class="label">选项{i}</div></div>' for i in range(1, 7)
+        )
+        html = (
+            f'<div id="divQuestion"><div topic="1" type="4" {attributes}>'
+            f'<div class="topichtml">请选择<span class="qtypetip">{tip}</span></div>'
+            f'<div class="ui-controlgroup">{options}</div></div></div>'
+        )
+        question, = parse_survey_questions_from_html(html)
+        assert question["options"] == 6
+        assert (question["multi_min_limit"], question["multi_max_limit"]) == expected
+
     def test_parse_survey_questions_from_html_returns_empty_when_container_missing(self) -> None:
         assert parse_survey_questions_from_html("<html><body><div>无题目</div></body></html>") == []
 
@@ -241,7 +267,8 @@ class TestWjxHtmlParser:
         assert questions[2]["num"] == 23
         assert questions[2]["display_num"] == 2
 
-    def test_parse_survey_questions_skips_hidden_empty_gapfill_placeholder(self) -> None:
+    @pytest.mark.parametrize("relation", ["", "0", "-1"])
+    def test_parse_survey_questions_skips_hidden_empty_gapfill_placeholder(self, relation) -> None:
         html = """
         <html>
           <body>
@@ -268,6 +295,7 @@ class TestWjxHtmlParser:
         </html>
         """
 
+        html = html.replace('relation="0"', f'relation="{relation}"')
         questions = parse_survey_questions_from_html(html)
 
         assert [question["num"] for question in questions] == [12]

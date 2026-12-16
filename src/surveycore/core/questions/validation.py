@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, Dict, List, Optional
 
@@ -9,6 +10,7 @@ from surveycore.core.questions.meta_helpers import (
     find_all_zero_matrix_rows,
 )
 from surveycore.core.questions.schema import QuestionEntry
+from surveycore.core.questions.utils import resolve_prob_config
 from surveycore.providers.contracts import SurveyQuestionMeta, ensure_survey_question_meta
 
 __all__ = ["validate_question_config"]
@@ -103,6 +105,51 @@ def _validate_text(entry: QuestionEntry, number: int | None, meta: SurveyQuestio
     )
 
 
+def _validate_multiple(
+    entry: QuestionEntry, number: int, meta: SurveyQuestionMeta | None,
+) -> str | None:
+    prefix = f"第 {number} 题（多选题）"
+    option_count = (meta.options if meta is not None else 0) or entry.option_count
+    minimum = (meta.multi_min_limit if meta is not None else None) or 1
+    maximum = (meta.multi_max_limit if meta is not None else None) or option_count
+    if (maximum and minimum > maximum) or (option_count and minimum > option_count):
+        return (
+            f"{prefix}数量限制冲突：\n"
+            f"  - 题目要求最少选择 {minimum} 项，最多选择 {maximum} 项\n"
+            f"  - 题目共有 {option_count} 个选项"
+        )
+    if entry.ai_enabled:
+        return None
+    weights = resolve_prob_config(
+        entry.probabilities, entry.custom_weights, prefer_custom=entry.distribution_mode == "custom",
+    )
+    invalid = f"{prefix}配置无效：\n  - 多选题必须提供概率列表，数值范围 0-100%"
+    if not isinstance(weights, list):
+        return invalid
+    try:
+        probabilities = [float(value) for value in weights]
+    except (TypeError, ValueError, OverflowError):
+        return invalid
+    if any(not math.isfinite(value) or not 0 <= value <= 100 for value in probabilities):
+        return invalid
+    candidates = probabilities[:option_count] if option_count else probabilities
+    positive_count = count_positive_weights(candidates)
+    if positive_count == 0:
+        return (
+            f"{prefix}配置无效：\n"
+            "  - 当前所有选项概率都小于等于 0%\n"
+            "  - 请至少将 1 个选项的概率设为大于 0%"
+        )
+    if positive_count < minimum:
+        return (
+            f"{prefix}配置冲突：\n"
+            f"  - 题目要求最少选择 {minimum} 项\n"
+            f"  - 但只有 {positive_count} 个选项的概率大于 0%\n"
+            f"  - 请至少将 {minimum} 个选项的概率设为大于 0%"
+        )
+    return None
+
+
 def validate_question_config(
     entries: List[QuestionEntry],
     questions_info: Optional[List[SurveyQuestionMeta | Dict[str, Any]]] = None,
@@ -144,32 +191,12 @@ def validate_question_config(
             normalized_question_num = idx + 1
 
         question_info = question_info_map.get(normalized_question_num)
-        display_question_num = _display_question_num(question_num, question_info)
+        display_question_num = _display_question_num(normalized_question_num, question_info)
 
-        if question_type == "multiple" and not entry.ai_enabled:
-            weights = entry.custom_weights or entry.probabilities
-            if not isinstance(weights, list):
-                errors.append(
-                    f"第 {display_question_num} 题（多选题）配置无效：\n"
-                    "  - 多选题必须提供概率列表，数值范围 0-100%"
-                )
-                continue
-            positive_count = count_positive_weights(weights)
-            if positive_count <= 0:
-                errors.append(
-                    f"第 {display_question_num} 题（多选题）配置无效：\n"
-                    "  - 当前所有选项概率都小于等于 0%\n"
-                    "  - 请至少将 1 个选项的概率设为大于 0%"
-                )
-                continue
-            minimum = question_info.multi_min_limit if question_info is not None else None
-            if minimum is not None and minimum > 0 and positive_count < minimum:
-                errors.append(
-                    f"第 {display_question_num} 题（多选题）配置冲突：\n"
-                    f"  - 题目要求最少选择 {minimum} 项\n"
-                    f"  - 但只有 {positive_count} 个选项的概率大于 0%\n"
-                    f"  - 请至少将 {minimum} 个选项的概率设为大于 0%"
-                )
+        if question_type == "multiple":
+            multiple_error = _validate_multiple(entry, display_question_num, question_info)
+            if multiple_error:
+                errors.append(multiple_error)
         if question_type in ("text", "multi_text") and question_info is not None:
             text_error = _validate_text(entry, display_question_num, question_info)
             if text_error:

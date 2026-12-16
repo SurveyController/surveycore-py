@@ -2,11 +2,58 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+import pytest
+
 from surveycore.core.questions.schema import QuestionEntry
 from surveycore.core.questions.validation import validate_question_config
 
 
 class TestQuestionValidation:
+    @pytest.mark.parametrize(("probabilities", "custom", "mode", "valid"), [
+        ([100, 100, 0], [100, 0, 0], "random", True),
+        ([100, 0, 0], [100, 100, 0], "custom", False),
+        (None, [100, 100, 0], "custom", True),
+    ])
+    def test_multiple_validates_the_probabilities_used_by_execution(
+        self, probabilities, custom, mode, valid,
+    ) -> None:
+        entry = QuestionEntry(
+            question_type="multiple", probabilities=probabilities,
+            custom_weights=custom, distribution_mode=mode, option_count=3, question_num=1,
+        )
+        result = validate_question_config([entry], [{"num": 1, "multi_min_limit": 2}])
+        assert (result is None) is valid
+
+    @pytest.mark.parametrize("probabilities", [[float("inf"), 50], [float("nan"), 50], [101, 50], [-2, 50], ["bad", 50]])
+    def test_multiple_rejects_invalid_probability_values(self, probabilities) -> None:
+        result = validate_question_config([
+            QuestionEntry(question_type="multiple", probabilities=probabilities, question_num=1),
+        ])
+        assert result is not None
+        assert "0-100%" in result
+
+    @pytest.mark.parametrize(("minimum", "maximum", "count"), [(4, 3, 4), (5, 6, 4)])
+    @pytest.mark.parametrize("ai_enabled", [False, True])
+    def test_multiple_rejects_impossible_limits(self, minimum, maximum, count, ai_enabled) -> None:
+        entry = QuestionEntry(
+            question_type="multiple", probabilities=[50] * count,
+            option_count=count, question_num=1, ai_enabled=ai_enabled,
+        )
+        result = validate_question_config([entry], [{
+            "num": 1, "options": count, "multi_min_limit": minimum, "multi_max_limit": maximum,
+        }])
+        assert result is not None
+        assert "数量限制冲突" in result
+
+    def test_multiple_counts_only_existing_options(self) -> None:
+        entry = QuestionEntry(
+            question_type="multiple", probabilities=[100, 0, 100], option_count=2,
+        )
+        result = validate_question_config([entry], [{"num": 1, "options": 2, "multi_min_limit": 2}])
+        assert result is not None
+        assert "第 1 题" in result
+        assert "只有 1 个选项" in result
+
     def test_validate_question_config_rejects_empty_entries(self) -> None:
         assert validate_question_config([]) == "未配置任何题目"
 

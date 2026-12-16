@@ -12,6 +12,8 @@ from surveycore.providers.answering import builders as shared_builders
 from surveycore.providers.contracts import SurveyQuestionMeta
 from surveycore.tencent.provider import answering_builders as qq_builders
 from surveycore.wjx.provider import answering_builders as wjx_builders
+from surveycore.wjx.provider import http_runtime as wjx_http
+from surveycore.wjx.provider.html_parser import _extract_empty_gapfill_question_numbers
 
 
 def _state(provider: str, entry_type: str, **config_values) -> ExecutionState:
@@ -160,6 +162,68 @@ async def test_wjx_text_builders_cover_static_and_ai_placeholder_paths() -> None
     assert static_action is not None and static_action.text_values == ("固定答案", "固定答案")
     assert placeholder_action is not None
     assert placeholder_action.text_values == ("__FREE_AI_TEXT__1_0", "__FREE_AI_TEXT__1_1")
+
+
+@pytest.mark.asyncio
+async def test_wjx_parsed_limits_and_hidden_placeholder_reach_submission_payload() -> None:
+    html = '''<div id="divQuestion">
+        <div topic="1" type="4" req="1" minvalue="2" maxvalue="2">
+            <div class="topichtml">至少选择两项</div>
+            <div class="ui-controlgroup">
+                <div class="ui-checkbox"><input type="checkbox" value="1" /><div class="label">甲</div></div>
+                <div class="ui-checkbox"><input type="checkbox" value="2" /><div class="label">乙</div></div>
+                <div class="ui-checkbox"><input type="checkbox" value="3" /><div class="label">丙</div></div>
+            </div>
+        </div>
+        <div topic="2" type="9" gapfill="1" relation="-1" style="display:none;">
+            <div class="topichtml">旧填空<input type="text" style="display:none;" />
+                <select><option value="">请选择</option><option>A</option></select>
+            </div>
+        </div>
+        <div topic="3" type="1"><div class="topichtml">建议</div><input type="text" id="q3" /></div>
+    </div>'''
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, text=html),
+    )) as http:
+        client = SurveyClient(http)
+        survey = await client.parse("https://v.wjx.cn/vm/example.aspx")
+        config = client._execution_config(RunConfig(
+            url=survey.url, reliability_mode=False,
+        ), survey)
+    assert [question.num for question in survey.questions] == [1, 3]
+    config.multiple_prob = [[100, 100, 100]]
+    plan = await wjx_http._build_action_plan(
+        config, ExecutionState(config=config), psycho_plan=None, stop_signal=None,
+    )
+    assert plan.actions[0].selected_indices == (0, 1)
+    submitdata = wjx_http._submitdata_from_actions(
+        list(plan.actions), questions=list(config.questions_metadata.values()),
+        empty_question_nums=_extract_empty_gapfill_question_numbers(html),
+    )
+    fields = dict(part.split("$", 1) for part in submitdata.split("}"))
+    assert fields["1"] == "1|2"
+    assert fields["2"] == ""
+    assert fields["3"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("weights", [[-1], [1, 1, 1, 0], [100, 100, 100, 100]])
+async def test_wjx_multiple_respects_minimum_and_maximum(strict, weights) -> None:
+    question = SurveyQuestionMeta(
+        num=1, title="选择三项", type_code="4", options=4,
+        multi_min_limit=3, multi_max_limit=3,
+    )
+    state = _state(
+        "wjx", "multiple", multiple_prob=[weights],
+        question_strict_ratio_map={1: strict},
+    )
+    for _ in range(10):
+        action = await wjx_builders.build_answer_action(None, question, state, psycho_plan=None)
+        assert action is not None
+        assert len(set(action.selected_indices)) == 3
+        if weights == [1, 1, 1, 0]:
+            assert set(action.selected_indices) == {0, 1, 2}
 
 
 @pytest.mark.asyncio

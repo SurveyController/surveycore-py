@@ -184,7 +184,7 @@ def _question_div_is_empty_gapfill_placeholder(question_div) -> bool:
     return (
         str(question_div.attributes.get("type") or "").strip() == "9"
         and str(question_div.attributes.get("gapfill") or "").strip() == "1"
-        and str(question_div.attributes.get("relation") or "").strip() in {"", "0"}
+        and str(question_div.attributes.get("relation") or "").strip() in {"", "0", "-1"}
         and _question_div_or_ancestors_are_hidden(question_div)
         and _count_text_inputs(question_div) == 0
     )
