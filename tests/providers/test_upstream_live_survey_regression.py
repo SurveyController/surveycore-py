@@ -31,6 +31,8 @@ def sample_config(provider: str, survey: SurveyDefinition) -> list[QuestionConfi
         assert any(rule["terminates_survey"] for rule in target.jump_rules)
         assert by_id["10"].forced_option_index == 0
         assert by_id["14"].text_input_labels == ("姓名", "年龄", "电话")
+        assert [by_id[key].display_num for key in ("13", "14", "15", "16")] == [11, 12, 13, 14]
+        assert [by_id[key].type_code for key in ("13", "14", "15", "16")] == ["7", "9", "2", "1"]
         sample_choices = {"1": 0, "2": 0, "11": 0}
         sample_texts = {
             "5": ["真实问卷回归测试"],
@@ -92,11 +94,13 @@ def test_wjx_sample_config_preserves_full_route_and_required_answers() -> None:
         SurveyQuestion(10, "此题请选A选项", "3", "10", options=2,
                        forced_option_index=0),
         SurveyQuestion(11, "标题", "3", "11", options=2),
+        SurveyQuestion(13, "请选择", "7", "13", options=2, display_num=11),
         SurveyQuestion(14, "姓名，年龄，电话", "9", "14", text_inputs=3,
-                       text_input_labels=("姓名", "年龄", "电话"), is_multi_text=True),
-        SurveyQuestion(15, "简答题", "2", "15", text_inputs=1),
+                       text_input_labels=("姓名", "年龄", "电话"), is_multi_text=True,
+                       display_num=12),
+        SurveyQuestion(15, "简答题", "2", "15", text_inputs=1, display_num=13),
         SurveyQuestion(16, "您的姓名", "1", "16", text_inputs=1,
-                       text_input_labels=("姓名",)),
+                       text_input_labels=("姓名",), display_num=14),
     )
     survey = SurveyDefinition("wjx", "example", SURVEYS["wjx"], questions)
     entries = {entry.provider_question_id: entry for entry in sample_config("wjx", survey)}
