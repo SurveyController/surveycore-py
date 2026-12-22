@@ -1,6 +1,6 @@
 # surveycore-py
 
-[![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/release/python-3110/)
+[![Python](https://img.shields.io/badge/python-3.13.3-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/release/python-3133/)
 [![Async](https://img.shields.io/badge/async-httpx-2C5BB4?logo=python&logoColor=white)](https://www.python-httpx.org/async/)
 [![selectolax](https://img.shields.io/badge/html%20parser-selectolax-FF6F61?logo=python&logoColor=white)](https://github.com/rushter/selectolax)
 [![Ruff](https://img.shields.io/badge/lint-Ruff-D7FF64?logo=ruff&logoColor=white)](https://docs.astral.sh/ruff/)
@@ -37,7 +37,7 @@
 
 ### 环境要求
 
-- Python 3.11+ （推荐 Python 3.15.2）
+- Python 3.11+ （推荐 Python 3.15.3）
 
 ### 安装
 
@@ -131,4 +131,4 @@ asyncio.run(main())
 
 您有权免费使用、修改和分发该软件。
 
-但若将程序或其衍生作品对外发布，则**必须同样以 `GPL-3.0` 许可开源，完整公开所有修改后的源代码，并保留原始版权声明与免责条款**，确保所有使用者都能平等地获得并回馈软件的自由，而不论其分发方式为何。
+但若将程序或其衍生作品对外发布，则**必须同样以 [`GPL-3.0`](LICENSE) 许可开源，完整公开所有修改后的源代码，并保留原始版权声明与免责条款**，确保所有使用者都能平等地获得并回馈软件的自由，而不论其分发方式为何。
