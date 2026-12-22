@@ -46,7 +46,14 @@ def sample_answer_duration_seconds(
     survey_provider: Optional[str] = None,
     default_unconfigured_seconds: int = 0,
 ) -> float:
-    
+    if survey_provider == "wjx":
+        low, high = answer_duration_range_seconds
+        if low < 0 or high < low:
+            raise ValueError("问卷星作答时长范围无效")
+        if high == 0:
+            return float(default_unconfigured_seconds)
+        low = max(1, low)
+        return float(low if low == high else random.randint(low, high))
 
     try:
         raw_min, raw_max = answer_duration_range_seconds

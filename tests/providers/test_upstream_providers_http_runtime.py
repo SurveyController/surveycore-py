@@ -111,14 +111,25 @@ def test_wjx_submitdata_keeps_frontend_skip_placeholders() -> None:
     assert submitdata == "1$2}2$-3,-3,-3}3$-3}4$(跳过)}5$1|2}6$-3}7$(跳过)"
 
 
-def test_wjx_default_ktimes_uses_90_seconds_with_jitter(monkeypatch) -> None:
-    config = ExecutionConfig(survey_provider="wjx", answer_duration_range_seconds=(0, 0))
-    monkeypatch.setattr(wjx_http.random, "gauss", lambda center, _std: center)
+@pytest.mark.parametrize("bounds, expected", [((0, 0), 90), ((1, 1), 1), ((45, 45), 45), ((0, 1), 1)])
+def test_wjx_fixed_ktimes(bounds, expected) -> None:
+    config = ExecutionConfig(survey_provider="wjx", answer_duration_range_seconds=bounds)
+    assert wjx_http._sample_ktimes(config) == expected
 
-    assert wjx_http._sample_ktimes(config) == 90
+
+@pytest.mark.parametrize("endpoint", [1, 10])
+def test_wjx_short_duration_bounds(monkeypatch, endpoint) -> None:
+    config = ExecutionConfig(survey_provider="wjx", answer_duration_range_seconds=(0, 10))
+
+    def sample(low, high):
+        assert (low, high) == (1, 10)
+        return endpoint
+
+    monkeypatch.setattr(wjx_http.random, "randint", sample)
+    assert wjx_http._sample_ktimes(config) == endpoint
 
 
-def test_wjx_ktimes_sampling_failure_falls_back_to_90(monkeypatch) -> None:
+def test_wjx_ktimes_sampling_failure_propagates(monkeypatch) -> None:
     config = ExecutionConfig(survey_provider="wjx", answer_duration_range_seconds=(0, 0))
 
     def _raise(*_args, **_kwargs):
@@ -126,7 +137,8 @@ def test_wjx_ktimes_sampling_failure_falls_back_to_90(monkeypatch) -> None:
 
     monkeypatch.setattr(wjx_http, "sample_answer_duration_seconds", _raise)
 
-    assert wjx_http._sample_ktimes(config) == 90
+    with pytest.raises(RuntimeError, match="boom"):
+        wjx_http._sample_ktimes(config)
 
 
 def test_wjx_scene_id_extraction_prefers_page_value() -> None:
@@ -192,7 +204,6 @@ async def test_wjx_submit_timing_uses_configured_answer_duration(monkeypatch) ->
         SimpleNamespace(fromtimestamp=lambda seconds, tz=UTC: datetime.fromtimestamp(seconds, tz)),
     )
     monkeypatch.setattr(wjx_http.time, "time", lambda: float(page_start + 5))
-    monkeypatch.setattr(wjx_http.random, "gauss", lambda center, _std: center)
 
     ok = await wjx_http.brush_wjx_http(
         config,
@@ -710,7 +721,6 @@ async def test_wjx_http_runtime_uses_proxy_and_posts_submitdata(monkeypatch) -> 
     monkeypatch.setattr(wjx_http, "build_answer_action", fake_build_action)
     monkeypatch.setattr(wjx_http.http_client, "apost", fake_post)
     monkeypatch.setattr(wjx_http.time, "time", lambda: 1710000000.0)
-    monkeypatch.setattr(wjx_http.random, "gauss", lambda center, _std: center)
 
     ok = await wjx_http.brush_wjx_http(
         config,

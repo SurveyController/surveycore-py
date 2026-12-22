@@ -121,8 +121,7 @@ class TestDurationControl:
         )
         assert waited == 250.0
 
-    def test_sample_answer_duration_seconds_keeps_wjx_unclamped(self, patch_attrs) -> None:
-        patch_attrs((duration_control.random, "gauss", lambda center, _std: center))
+    def test_sample_answer_duration_seconds_keeps_wjx_unclamped(self) -> None:
         waited = duration_control.sample_answer_duration_seconds(
             (250, 250),
             survey_provider=SURVEY_PROVIDER_WJX,
@@ -137,10 +136,7 @@ class TestDurationControl:
         )
         assert waited == 250.0
 
-    def test_sample_answer_duration_seconds_uses_default_with_jitter_when_unconfigured(
-        self, patch_attrs
-    ) -> None:
-        patch_attrs((duration_control.random, "gauss", lambda center, _std: center))
+    def test_wjx_uses_exact_default_when_unconfigured(self) -> None:
         waited = duration_control.sample_answer_duration_seconds(
             (0, 0),
             survey_provider=SURVEY_PROVIDER_WJX,

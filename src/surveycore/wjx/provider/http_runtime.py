@@ -389,18 +389,12 @@ async def _build_action_plan(
 
 
 def _sample_ktimes(config: ExecutionConfig) -> int:
-    default_seconds = 90
-    try:
-        sampled = sample_answer_duration_seconds(
-            config.answer_duration_range_seconds,
-            survey_provider="wjx",
-            default_unconfigured_seconds=default_seconds,
-        )
-    except Exception:
-        sampled = float(default_seconds)
-    if sampled and sampled > 0:
-        return max(1, int(round(sampled)))
-    return default_seconds
+    sampled = sample_answer_duration_seconds(
+        config.answer_duration_range_seconds,
+        survey_provider="wjx",
+        default_unconfigured_seconds=90,
+    )
+    return int(sampled)
 
 
 async def brush_wjx_http(
